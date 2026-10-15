@@ -1,0 +1,63 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+class SecureStorageService {
+  static const String _keyJwtToken = 'jeasr_jwt_token_secure';
+  static const String _keyInstitutionSlug = 'jeasr_institution_slug_secure';
+  static const String _keyUserRole = 'jeasr_user_role_secure';
+  static const String _keyUserEmail = 'jeasr_user_email_secure';
+
+  final FlutterSecureStorage _storage;
+
+  SecureStorageService([FlutterSecureStorage? storage])
+      : _storage = storage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(encryptedSharedPreferences: true),
+              iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
+            );
+
+  Future<void> saveAuthSession({
+    required String token,
+    required String institutionSlug,
+    required String userRole,
+    required String userEmail,
+  }) async {
+    await _storage.write(key: _keyJwtToken, value: token);
+    await _storage.write(key: _keyInstitutionSlug, value: institutionSlug);
+    await _storage.write(key: _keyUserRole, value: userRole);
+    await _storage.write(key: _keyUserEmail, value: userEmail);
+  }
+
+  Future<String?> getAuthToken() async {
+    return await _storage.read(key: _keyJwtToken);
+  }
+
+  Future<String?> getInstitutionSlug() async {
+    return await _storage.read(key: _keyInstitutionSlug);
+  }
+
+  Future<Map<String, String?>> getSession() async {
+    final token = await _storage.read(key: _keyJwtToken);
+    final slug = await _storage.read(key: _keyInstitutionSlug);
+    final role = await _storage.read(key: _keyUserRole);
+    final email = await _storage.read(key: _keyUserEmail);
+
+    return {
+      'token': token,
+      'institutionSlug': slug,
+      'userRole': role,
+      'userEmail': email,
+    };
+  }
+
+  Future<void> clearSession() async {
+    await _storage.delete(key: _keyJwtToken);
+    await _storage.delete(key: _keyInstitutionSlug);
+    await _storage.delete(key: _keyUserRole);
+    await _storage.delete(key: _keyUserEmail);
+  }
+}
+
+final secureStorageProvider = Provider<SecureStorageService>((ref) {
+  return SecureStorageService();
+});
