@@ -1,0 +1,652 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pgvector(map: "vector")]
+}
+
+enum Role {
+  STUDENT
+  FACULTY
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  PENDING_APPROVAL
+  INACTIVE
+}
+
+enum JoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+}
+
+enum LectureType {
+  IN_PERSON
+  ONLINE
+}
+
+enum LectureStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum MeetingProvider {
+  CUSTOM
+  ZOOM
+  TEAMS
+  MEET
+}
+
+enum RecordingProvider {
+  LOCAL_STORAGE
+  CUSTOM
+  EXTERNAL
+}
+
+enum DocumentFileType {
+  PDF
+  DOCX
+  PPTX
+  MP4
+  OTHER
+}
+
+enum GradeType {
+  EXAM
+  QUIZ
+  ASSIGNMENT
+  PROJECT
+}
+
+enum SubmissionStatus {
+  SUBMITTED
+  GRADED
+  LATE
+}
+
+model Institution {
+  id                          String    @id @default(uuid())
+  name                        String
+  slug                        String    @unique
+  code                        String    @unique
+  logoUrl                     String?
+  organizationEmailVerified   Boolean   @default(false)
+  organizationEmail           String?   @unique
+  organizationEmailPending    String?
+  organizationEmailOtpHash    String?
+  organizationEmailOtpExpires DateTime?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
+
+  users                     User[]
+  departments               Department[]
+  academicLevels            AcademicLevel[]
+  academicYears             AcademicYear[]
+  courses                   Course[]
+  enrollments               Enrollment[]
+  attendanceRecords         AttendanceRecord[]
+  grades                    Grade[]
+  assessments               Assessment[]
+  submissions               Submission[]
+  lectures                  Lecture[]
+  courseDocuments           CourseDocument[]
+  knowledgeDocuments        KnowledgeDocument[]
+  documentChunks            DocumentChunk[]
+  chatSessions              ChatSession[]
+  chatMessages              ChatMessage[]
+  lectureEngagements        LectureEngagement[]
+  learningIdentitySnapshots LearningIdentitySnapshot[]
+
+  facultyDepartments    FacultyDepartment[]
+  facultyAcademicLevels FacultyAcademicLevel[]
+  facultyCourses        FacultyCourse[]
+  facultyJoinRequests   FacultyJoinRequest[]
+
+  @@map("institutions")
+}
+
+model AcademicYear {
+  id            String   @id @default(uuid())
+  name          String
+  startDate     DateTime @default(now())
+  endDate       DateTime @default(now())
+  isCurrent     Boolean  @default(true)
+  institutionId String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  courses             Course[]
+  lectures            Lecture[]
+  assessments         Assessment[]
+  courseDocuments     CourseDocument[]
+  facultyJoinRequests FacultyJoinRequest[]
+
+  @@unique([institutionId, name])
+  @@index([institutionId])
+  @@map("academic_years")
+}
+
+model Department {
+  id            String   @id @default(uuid())
+  name          String
+  code          String
+  institutionId String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  institution     Institution      @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  academicLevels  AcademicLevel[]
+  students        User[]
+  courses         Course[]
+  lectures        Lecture[]
+  courseDocuments CourseDocument[]
+
+  facultyDepartments FacultyDepartment[]
+
+  @@unique([institutionId, code])
+  @@index([institutionId])
+  @@map("departments")
+}
+
+model AcademicLevel {
+  id            String   @id @default(uuid())
+  name          String
+  orderIndex    Int      @default(1)
+  departmentId  String
+  institutionId String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  department  Department  @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  students        User[]
+  courses         Course[]
+  lectures        Lecture[]
+  courseDocuments CourseDocument[]
+
+  facultyAcademicLevels FacultyAcademicLevel[]
+
+  @@index([institutionId])
+  @@index([departmentId])
+  @@map("academic_levels")
+}
+
+model User {
+  id                           String     @id @default(uuid())
+  email                        String     @unique
+  accountCode                  String?    @unique
+  institutionalEmail           String?    @unique
+  institutionalEmailPending    String?
+  institutionalEmailVerified   Boolean    @default(false)
+  institutionalEmailOtpHash    String?
+  institutionalEmailOtpExpires DateTime?
+  passwordHash                 String
+  name                         String
+  role                         Role       @default(STUDENT)
+  status                       UserStatus @default(ACTIVE)
+  institutionId                String
+  departmentId                 String?
+  academicLevelId              String?
+
+  googleId        String?   @unique
+  emailVerified   Boolean   @default(false)
+  emailOtpHash    String?
+  emailOtpExpires DateTime?
+  avatarUrl       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  institution   Institution    @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  department    Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  academicLevel AcademicLevel? @relation(fields: [academicLevelId], references: [id], onDelete: SetNull)
+
+  enrollments               Enrollment[]
+  attendanceRecords         AttendanceRecord[]
+  grades                    Grade[]
+  studentAssessments        Assessment[]               @relation("StudentAssessments")
+  createdAssessments        Assessment[]               @relation("FacultyAssessments")
+  submissions               Submission[]
+  chatSessions              ChatSession[]
+  learningIdentitySnapshots LearningIdentitySnapshot[]
+  courseDocuments           CourseDocument[]           @relation("UploadedCourseDocuments")
+  lectures                  Lecture[]                  @relation("FacultyLectures")
+
+  facultyDepartments    FacultyDepartment[]
+  facultyAcademicLevels FacultyAcademicLevel[]
+  facultyCourses        FacultyCourse[]
+  facultyJoinRequests   FacultyJoinRequest[]
+
+  @@index([institutionId])
+  @@index([email])
+  @@index([departmentId])
+  @@index([academicLevelId])
+  @@map("users")
+}
+
+model Course {
+  id              String   @id @default(uuid())
+  name            String
+  code            String
+  description     String?
+  institutionId   String
+  departmentId    String?
+  academicLevelId String?
+  academicYearId  String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  institution   Institution    @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  department    Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  academicLevel AcademicLevel? @relation(fields: [academicLevelId], references: [id], onDelete: SetNull)
+  academicYear  AcademicYear?  @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+
+  enrollments       Enrollment[]
+  attendanceRecords AttendanceRecord[]
+  grades            Grade[]
+  assessments       Assessment[]
+  lectures          Lecture[]
+  facultyCourses    FacultyCourse[]
+  courseDocuments   CourseDocument[]
+
+  @@index([institutionId])
+  @@index([departmentId])
+  @@index([academicLevelId])
+  @@index([academicYearId])
+  @@map("courses")
+}
+
+model FacultyDepartment {
+  id            String   @id @default(uuid())
+  facultyId     String
+  departmentId  String
+  institutionId String
+  createdAt     DateTime @default(now())
+
+  faculty     User        @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  department  Department  @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@unique([facultyId, departmentId])
+  @@index([institutionId])
+  @@map("faculty_departments")
+}
+
+model FacultyAcademicLevel {
+  id              String   @id @default(uuid())
+  facultyId       String
+  academicLevelId String
+  institutionId   String
+  createdAt       DateTime @default(now())
+
+  faculty       User          @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  academicLevel AcademicLevel @relation(fields: [academicLevelId], references: [id], onDelete: Cascade)
+  institution   Institution   @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@unique([facultyId, academicLevelId])
+  @@index([institutionId])
+  @@map("faculty_academic_levels")
+}
+
+model FacultyCourse {
+  id                     String   @id @default(uuid())
+  facultyId              String
+  courseId               String
+  institutionId          String
+  isCourseLead           Boolean  @default(false)
+  canViewStudentProgress Boolean  @default(true)
+  canManageAttendance    Boolean  @default(true)
+  canCreateAssessments   Boolean  @default(true)
+  canGradeSubmissions    Boolean  @default(true)
+  createdAt              DateTime @default(now())
+
+  faculty     User        @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  course      Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@unique([facultyId, courseId])
+  @@index([institutionId])
+  @@map("faculty_courses")
+}
+
+model FacultyJoinRequest {
+  id                        String            @id @default(uuid())
+  facultyId                 String
+  institutionId             String
+  academicYearId            String?
+  status                    JoinRequestStatus @default(PENDING)
+  requestedDepartmentIds    String[]
+  requestedAcademicLevelIds String[]
+  requestedCourseIds        String[]
+  reviewedBy                String?
+  createdAt                 DateTime          @default(now())
+  updatedAt                 DateTime          @updatedAt
+
+  faculty      User          @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  institution  Institution   @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+
+  @@index([institutionId])
+  @@index([facultyId])
+  @@map("faculty_join_requests")
+}
+
+model Enrollment {
+  id            String   @id @default(uuid())
+  studentId     String
+  courseId      String
+  institutionId String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  course      Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  student     User        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, courseId])
+  @@index([institutionId])
+  @@index([studentId])
+  @@map("enrollments")
+}
+
+model AttendanceRecord {
+  id              String           @id @default(uuid())
+  studentId       String
+  courseId        String
+  lectureId       String?
+  date            DateTime         @default(now())
+  durationMinutes Int              @default(60)
+  status          AttendanceStatus @default(PRESENT)
+  institutionId   String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  course      Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  student     User        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  lecture     Lecture?    @relation(fields: [lectureId], references: [id], onDelete: SetNull)
+
+  @@index([institutionId])
+  @@index([studentId])
+  @@index([studentId, courseId])
+  @@index([lectureId])
+  @@map("attendance_records")
+}
+
+model Grade {
+  id            String    @id @default(uuid())
+  studentId     String
+  courseId      String
+  title         String
+  score         Float     @default(0)
+  maxScore      Float     @default(100)
+  weight        Float     @default(1.0)
+  type          GradeType @default(ASSIGNMENT)
+  isSubmitted   Boolean   @default(false)
+  dueDate       DateTime?
+  institutionId String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  course      Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  student     User        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([institutionId])
+  @@index([studentId])
+  @@index([studentId, courseId])
+  @@map("grades")
+}
+
+model Assessment {
+  id             String   @id @default(uuid())
+  title          String
+  description    String?
+  maxScore       Float    @default(100)
+  dueDate        DateTime
+  isSubmitted    Boolean  @default(false)
+  courseId       String
+  studentId      String?
+  facultyId      String?
+  academicYearId String?
+  institutionId  String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  course       Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  institution  Institution   @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  student      User?         @relation("StudentAssessments", fields: [studentId], references: [id], onDelete: SetNull)
+  faculty      User?         @relation("FacultyAssessments", fields: [facultyId], references: [id], onDelete: SetNull)
+  academicYear AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  submissions  Submission[]
+
+  @@index([institutionId])
+  @@index([courseId])
+  @@map("assessments")
+}
+
+model Submission {
+  id             String           @id @default(uuid())
+  assessmentId   String
+  studentId      String
+  fileUrl        String?
+  submissionText String?
+  score          Float?
+  feedback       String?
+  status         SubmissionStatus @default(SUBMITTED)
+  submittedAt    DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  institutionId  String
+
+  assessment  Assessment  @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  student     User        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@unique([assessmentId, studentId])
+  @@index([institutionId])
+  @@index([studentId])
+  @@index([assessmentId])
+  @@map("submissions")
+}
+
+model Lecture {
+  id                  String            @id @default(uuid())
+  title               String
+  description         String?
+  courseId            String
+  facultyId           String
+  facultyName         String
+  type                LectureType       @default(IN_PERSON)
+  status              LectureStatus     @default(SCHEDULED)
+  startTime           DateTime
+  endTime             DateTime
+  locationName        String?
+  meetingProvider     MeetingProvider   @default(CUSTOM)
+  meetingUrl          String?
+  recordingProvider   RecordingProvider @default(LOCAL_STORAGE)
+  recordingUrl        String?
+  recordingStorageKey String?
+  qrSecret            String            @default(uuid())
+  currentPasscode     String            @default("123456")
+  departmentId        String?
+  academicLevelId     String?
+  academicYearId      String?
+  institutionId       String
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  course            Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  faculty           User                @relation("FacultyLectures", fields: [facultyId], references: [id], onDelete: Cascade)
+  institution       Institution         @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  department        Department?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  academicLevel     AcademicLevel?      @relation(fields: [academicLevelId], references: [id], onDelete: SetNull)
+  academicYear      AcademicYear?       @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  engagements       LectureEngagement[]
+  attendanceRecords AttendanceRecord[]
+
+  @@index([institutionId])
+  @@index([courseId])
+  @@index([facultyId])
+  @@map("lectures")
+}
+
+model LectureEngagement {
+  id                 String   @id @default(uuid())
+  lectureId          String
+  totalAttendees     Int      @default(0)
+  averageStayMinutes Float    @default(0.0)
+  engagementScore    Float    @default(0.0)
+  recordingUrl       String?
+  institutionId      String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  lecture     Lecture     @relation(fields: [lectureId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@index([institutionId])
+  @@index([lectureId])
+  @@map("lecture_engagements")
+}
+
+model CourseDocument {
+  id              String           @id @default(uuid())
+  title           String
+  description     String?
+  fileUrl         String
+  storageKey      String
+  fileType        DocumentFileType @default(PDF)
+  fileSize        Int              @default(0)
+  uploadedBy      String           @default("Faculty")
+  courseId        String
+  facultyId       String?
+  academicYearId  String?
+  departmentId    String?
+  academicLevelId String?
+  institutionId   String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  course        Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  institution   Institution    @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  academicYear  AcademicYear?  @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  department    Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  academicLevel AcademicLevel? @relation(fields: [academicLevelId], references: [id], onDelete: SetNull)
+  faculty       User?          @relation("UploadedCourseDocuments", fields: [facultyId], references: [id], onDelete: SetNull)
+
+  @@index([institutionId])
+  @@index([courseId])
+  @@map("course_documents")
+}
+
+model KnowledgeDocument {
+  id            String           @id @default(uuid())
+  title         String
+  fileName      String
+  fileType      DocumentFileType @default(PDF)
+  fileSize      Int              @default(0)
+  fileData      Bytes?
+  uploadedBy    String           @default("Admin")
+  institutionId String
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  institution Institution     @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  chunks      DocumentChunk[]
+
+  @@index([institutionId])
+  @@map("knowledge_documents")
+}
+
+model DocumentChunk {
+  id            String   @id @default(uuid())
+  documentId    String
+  chunkIndex    Int
+  pageNumber    Int?
+  content       String
+  tokenCount    Int      @default(0)
+  institutionId String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  document    KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  institution Institution       @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@index([institutionId])
+  @@index([documentId])
+  @@map("document_chunks")
+}
+
+model ChatSession {
+  id            String   @id @default(uuid())
+  title         String
+  userId        String
+  institutionId String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  institution Institution   @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  messages    ChatMessage[]
+
+  @@index([institutionId])
+  @@index([userId])
+  @@map("chat_sessions")
+}
+
+model ChatMessage {
+  id            String   @id @default(uuid())
+  sessionId     String
+  role          String   @default("user")
+  content       String
+  institutionId String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  session     ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@index([institutionId])
+  @@index([sessionId])
+  @@map("chat_messages")
+}
+
+model LearningIdentitySnapshot {
+  id                String   @id @default(uuid())
+  studentId         String
+  institutionId     String
+  modelUsed         String   @default("Gemini 3.3")
+  strengths         String[]
+  weaknesses        String[]
+  recurringPatterns String[]
+  recommendation    String
+  rawAnalysisJson   Json
+  createdAt         DateTime @default(now())
+
+  student     User        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@index([institutionId])
+  @@index([studentId])
+  @@index([createdAt])
+  @@map("learning_identity_snapshots")
+}
