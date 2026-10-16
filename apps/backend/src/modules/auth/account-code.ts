@@ -79,7 +79,7 @@ export async function createAccountCodeWithRetry(
   tx: AccountCodeTransaction,
   data: AccountCodeCreateData,
   options: AccountCodeRetryOptions = {},
-): Promise<unknown> {
+): Promise<{ id: string; code: string }> {
   const maxAttempts = options.maxAttempts ?? ACCOUNT_CODE_MAX_ATTEMPTS;
   const generate = options.generate ?? generateAccountCode;
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {

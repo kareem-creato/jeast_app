@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -28,6 +29,12 @@ export class AuthService {
     if (role !== Role.STUDENT && role !== Role.FACULTY) return null;
     const prefix = role === Role.STUDENT ? 'STU' : 'FAC';
     return `${prefix}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+  }
+
+  private assertSelfRegistrationEnabled(): void {
+    if (process.env.SELF_REGISTRATION_ENABLED !== 'true') {
+      throw new ForbiddenException('التسجيل الذاتي مغلق حالياً؛ اطلب من مسؤول المؤسسة إنشاء الحساب');
+    }
   }
 
   async login(dto: LoginDto) {
@@ -196,6 +203,7 @@ export class AuthService {
   }
 
   async registerFaculty(dto: RegisterFacultyDto) {
+    this.assertSelfRegistrationEnabled();
     const institution = await this.prisma.institution.findUnique({
       where: { slug: dto.institutionSlug },
     });
@@ -260,6 +268,7 @@ export class AuthService {
   }
 
   async registerStudent(dto: RegisterStudentDto) {
+    this.assertSelfRegistrationEnabled();
     const institution = await this.prisma.institution.findUnique({
       where: { slug: dto.institutionSlug },
     });
@@ -348,6 +357,7 @@ export class AuthService {
   }
 
   async register(dto: RegisterDto) {
+    this.assertSelfRegistrationEnabled();
     const institution = await this.prisma.institution.findUnique({
       where: { slug: dto.institutionSlug },
     });

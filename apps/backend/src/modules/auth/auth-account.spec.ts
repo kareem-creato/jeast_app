@@ -87,6 +87,9 @@ describe('AuthService account identities', () => {
   });
 
   it('does not allow the legacy registration route to create elevated roles', async () => {
+    const previousFlag = process.env.SELF_REGISTRATION_ENABLED;
+    process.env.SELF_REGISTRATION_ENABLED = 'true';
+    try {
     await expect(auth.register({
       institutionSlug: institution.slug,
       name: 'Unexpected Admin',
@@ -101,6 +104,10 @@ describe('AuthService account identities', () => {
       password: 'correct-password',
       role: Role.FACULTY,
     })).rejects.toThrow(BadRequestException);
+    } finally {
+      if (previousFlag === undefined) delete process.env.SELF_REGISTRATION_ENABLED;
+      else process.env.SELF_REGISTRATION_ENABLED = previousFlag;
+    }
   });
 
   it('generates distinct role-prefixed codes for student and faculty accounts', () => {

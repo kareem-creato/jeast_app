@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Patch, Delete, Param, Query, Body, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Post, Put, Patch, Delete, Param, Query, Body, UseGuards, Req, UsePipes, ValidationPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { InstitutionAdminService } from './institution-admin.service';
 import {
@@ -15,11 +15,46 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { Role, JoinRequestStatus, UserStatus } from '@prisma/client';
+import { TenantScopeGuard } from '../../core/tenancy/tenant-scope.guard';
+import { InstitutionAccountsService } from './institution-accounts.service';
+import { CreateFacultyAccountDto, CreateStudentAccountDto } from './dto/create-institution-account.dto';
 
 @ApiTags('Institution Administration & Governance')
 @Controller('institution-admin')
 export class InstitutionAdminController {
-  constructor(private adminService: InstitutionAdminService) {}
+  constructor(
+    private adminService: InstitutionAdminService,
+    private institutionAccountsService: InstitutionAccountsService,
+  ) {}
+
+  @ApiOperation({ summary: 'إنشاء حساب عضو هيئة تدريس باسم وبريد شخصي ولقب أكاديمي' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @Roles(Role.ADMIN)
+  @Post('accounts/faculty')
+  async createFacultyAccount(@Body() dto: CreateFacultyAccountDto, @Req() req: any) {
+    return this.institutionAccountsService.createFacultyAccount(dto, req.user);
+  }
+
+  @ApiOperation({ summary: 'إنشاء حساب طالب وتسكينه في قسم وسنة من المؤسسة الحالية' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @Roles(Role.ADMIN)
+  @Post('accounts/students')
+  async createStudentAccount(@Body() dto: CreateStudentAccountDto, @Req() req: any) {
+    return this.institutionAccountsService.createStudentAccount(dto, req.user);
+  }
+
+  @ApiOperation({ summary: 'عرض حساب طالب أو عضو هيئة تدريس تابع للمؤسسة الحالية' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  @Get('accounts/:id')
+  async getManagedAccount(@Param('id') id: string, @Req() req: any) {
+    return this.institutionAccountsService.getManagedAccount(id, req.user);
+  }
 
   @ApiOperation({ summary: 'عرض جميع أعضاء هيئة التدريس المعتمدين والمكلفين في المؤسسة' })
   @ApiBearerAuth()

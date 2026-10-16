@@ -208,6 +208,7 @@ model User {
   institutionId                String
   departmentId                 String?
   academicLevelId              String?
+  academicTitle                String?    @map("academic_title")
 
   googleId        String?   @unique
   emailVerified   Boolean   @default(false)
@@ -292,6 +293,20 @@ model LoginEvent {
   @@index([accountId, createdAt])
   @@index([createdAt])
   @@map("login_events")
+}
+
+model AccountAuditLog {
+  id              String   @id @default(uuid())
+  institutionId   String   @map("institution_id")
+  actorId         String   @map("actor_id")
+  targetAccountId String   @map("target_account_id")
+  action          String   @db.VarChar(64)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([institutionId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([targetAccountId, createdAt])
+  @@map("account_audit_logs")
 }
 
 model Course {
