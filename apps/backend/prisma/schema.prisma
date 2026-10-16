@@ -112,6 +112,8 @@ model Institution {
   chatMessages              ChatMessage[]
   lectureEngagements        LectureEngagement[]
   learningIdentitySnapshots LearningIdentitySnapshot[]
+  accountCodes              AccountCode[]
+  loginEvents               LoginEvent[]
 
   facultyDepartments    FacultyDepartment[]
   facultyAcademicLevels FacultyAcademicLevel[]
@@ -235,12 +237,61 @@ model User {
   facultyAcademicLevels FacultyAcademicLevel[]
   facultyCourses        FacultyCourse[]
   facultyJoinRequests   FacultyJoinRequest[]
+  accountCodeRecords    AccountCode[] @relation("AccountCodeAccount")
+  createdAccountCodes   AccountCode[] @relation("AccountCodeCreator")
+  loginEvents           LoginEvent[]
+
+  mustChangePassword Boolean @default(false) @map("must_change_password")
 
   @@index([institutionId])
   @@index([email])
   @@index([departmentId])
   @@index([academicLevelId])
   @@map("users")
+}
+
+model AccountCode {
+  id            String   @id @default(uuid())
+  code          String   @db.VarChar(10)
+  accountType   String   @map("account_type") @db.VarChar(16)
+  accountId     String?  @map("account_id")
+  institutionId String   @map("institution_id")
+  status        String   @default("active") @db.VarChar(16)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdBy     String?  @map("created_by")
+
+  account     User?       @relation("AccountCodeAccount", fields: [accountId], references: [id], onDelete: SetNull)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  creator     User?       @relation("AccountCodeCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([accountId])
+  @@index([institutionId])
+  @@index([status])
+  @@map("account_codes")
+}
+
+model LoginEvent {
+  id             String   @id @default(uuid())
+  accountCode    String?  @map("account_code")
+  identifierHash String?  @map("identifier_hash") @db.VarChar(64)
+  accountId      String?  @map("account_id")
+  institutionId  String?  @map("institution_id")
+  loginType      String   @map("login_type") @db.VarChar(16)
+  success        Boolean
+  failureReason  String?  @map("failure_reason")
+  ip             String?
+  userAgent      String?  @map("user_agent")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account     User?        @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  institution Institution? @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+
+  @@index([accountCode, createdAt])
+  @@index([ip, createdAt])
+  @@index([identifierHash, createdAt])
+  @@index([accountId, createdAt])
+  @@index([createdAt])
+  @@map("login_events")
 }
 
 model Course {
