@@ -14,6 +14,7 @@ import '../../features/admin/presentation/admin_course_management_screen.dart';
 import '../../features/profile/presentation/user_profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
+import '../../features/auth/presentation/change_password_screen.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refreshListenable = ref.watch(authListenableProvider);
@@ -22,9 +23,10 @@ final routerProvider = Provider<GoRouter>((ref) {
     initialLocation: '/',
     refreshListenable: refreshListenable,
     routes: [
+      GoRoute(path: '/', builder: (context, state) => const LoginScreen()),
       GoRoute(
-        path: '/',
-        builder: (context, state) => const LoginScreen(),
+        path: '/change-password',
+        builder: (context, state) => const ChangePasswordScreen(loginPath: '/'),
       ),
       GoRoute(
         path: '/dashboard',
@@ -106,6 +108,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
 
       final loggingIn = state.matchedLocation == '/';
+
+      if (authState.isAuthenticated && authState.mustChangePassword) {
+        return state.matchedLocation == '/change-password'
+            ? null
+            : '/change-password';
+      }
 
       if (!authState.isAuthenticated && !loggingIn) {
         return '/';

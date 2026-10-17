@@ -1,13 +1,16 @@
 import 'package:flutter/foundation.dart';
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/secure_storage_service.dart';
 import '../domain/user_role.dart';
+import '../domain/auth_validation.dart';
 
 class AuthState {
   final bool isInitialized;
   final bool isAuthenticated;
+  final bool mustChangePassword;
   final bool isLoading;
   final String? errorMessage;
   final String? token;
@@ -28,6 +31,7 @@ class AuthState {
   const AuthState({
     this.isInitialized = false,
     required this.isAuthenticated,
+    this.mustChangePassword = false,
     this.isLoading = false,
     this.errorMessage,
     this.token,
@@ -47,29 +51,30 @@ class AuthState {
   });
 
   factory AuthState.initial() => const AuthState(
-        isInitialized: false,
-        isAuthenticated: false,
-        isLoading: false,
-        errorMessage: null,
-        token: null,
-        email: null,
-        accountCode: null,
-        institutionalEmail: null,
-        institutionalEmailVerified: false,
-        organizationEmail: null,
-        organizationEmailVerified: false,
-        userName: null,
-        role: UserRole.student,
-        institutionSlug: 'jeasr-demo',
-        emailVerified: false,
-        googleId: null,
-        isGoogleLinked: false,
-        avatarUrl: null,
-      );
+    isInitialized: false,
+    isAuthenticated: false,
+    isLoading: false,
+    errorMessage: null,
+    token: null,
+    email: null,
+    accountCode: null,
+    institutionalEmail: null,
+    institutionalEmailVerified: false,
+    organizationEmail: null,
+    organizationEmailVerified: false,
+    userName: null,
+    role: UserRole.student,
+    institutionSlug: 'jeasr-demo',
+    emailVerified: false,
+    googleId: null,
+    isGoogleLinked: false,
+    avatarUrl: null,
+  );
 
   AuthState copyWith({
     bool? isInitialized,
     bool? isAuthenticated,
+    bool? mustChangePassword,
     bool? isLoading,
     String? errorMessage,
     String? token,
@@ -90,15 +95,18 @@ class AuthState {
     return AuthState(
       isInitialized: isInitialized ?? this.isInitialized,
       isAuthenticated: isAuthenticated ?? this.isAuthenticated,
+      mustChangePassword: mustChangePassword ?? this.mustChangePassword,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: errorMessage,
       token: token ?? this.token,
       email: email ?? this.email,
       accountCode: accountCode ?? this.accountCode,
       institutionalEmail: institutionalEmail ?? this.institutionalEmail,
-      institutionalEmailVerified: institutionalEmailVerified ?? this.institutionalEmailVerified,
+      institutionalEmailVerified:
+          institutionalEmailVerified ?? this.institutionalEmailVerified,
       organizationEmail: organizationEmail ?? this.organizationEmail,
-      organizationEmailVerified: organizationEmailVerified ?? this.organizationEmailVerified,
+      organizationEmailVerified:
+          organizationEmailVerified ?? this.organizationEmailVerified,
       userName: userName ?? this.userName,
       role: role ?? this.role,
       institutionSlug: institutionSlug ?? this.institutionSlug,
@@ -115,7 +123,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final ApiClient _apiClient;
 
   AuthNotifier(this._secureStorage, this._apiClient)
-      : super(AuthState.initial()) {
+    : super(AuthState.initial()) {
+    _apiClient.onSessionExpired = _handleSessionExpired;
     _restoreSession();
   }
 
@@ -127,6 +136,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         state = AuthState(
           isInitialized: true,
           isAuthenticated: true,
+          mustChangePassword: session['mustChangePassword'] == 'true',
           isLoading: false,
           token: session['token'],
           email: session['userEmail'],
@@ -146,16 +156,21 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<void> refreshProfile() async {
     if (!state.isAuthenticated) return;
     try {
-      final profile = await _apiClient.get('/users/profile', requiresAuth: true);
+      final profile = await _apiClient.get(
+        '/users/profile',
+        requiresAuth: true,
+      );
       if (profile != null) {
         state = state.copyWith(
           userName: profile['name']?.toString() ?? state.userName,
           email: profile['email']?.toString() ?? state.email,
           accountCode: profile['accountCode']?.toString() ?? state.accountCode,
           institutionalEmail: profile['institutionalEmail']?.toString(),
-          institutionalEmailVerified: profile['institutionalEmailVerified'] == true,
+          institutionalEmailVerified:
+              profile['institutionalEmailVerified'] == true,
           organizationEmail: profile['organizationEmail']?.toString(),
-          organizationEmailVerified: profile['organizationEmailVerified'] == true,
+          organizationEmailVerified:
+              profile['organizationEmailVerified'] == true,
           emailVerified: profile['emailVerified'] == true,
           googleId: profile['googleId']?.toString(),
           isGoogleLinked: profile['isGoogleLinked'] == true,
@@ -189,25 +204,59 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  Future<bool> login({
+  Future<bool> loginWithAccountCode({
+    required String accountCode,
+    required String password,
+    required String institutionSlug,
+    required UserRole expectedRole,
+  }) async {
+    if (!isValidAccountCode(accountCode.trim())) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'يجب أن يتكون الكود من 5 أحرف و5 أرقام.',
+      );
+      return false;
+    }
+    return _login(
+      path: '/auth/login',
+      body: {
+        'accountCode': accountCode.trim().toUpperCase(),
+        'password': password,
+        'institutionSlug': institutionSlug.trim(),
+      },
+      institutionSlug: institutionSlug.trim(),
+      identifier: accountCode.trim().toUpperCase(),
+      expectedRole: expectedRole,
+    );
+  }
+
+  Future<bool> loginInstitutionAdmin({
     required String email,
     required String password,
     required String institutionSlug,
-    required UserRole role,
+  }) => _login(
+    path: '/auth/login/admin',
+    body: {
+      'email': email.trim(),
+      'password': password,
+      'institutionSlug': institutionSlug.trim(),
+    },
+    institutionSlug: institutionSlug.trim(),
+    identifier: email.trim(),
+    expectedRole: UserRole.admin,
+  );
+
+  Future<bool> _login({
+    required String path,
+    required Map<String, String> body,
+    required String institutionSlug,
+    required String identifier,
+    required UserRole expectedRole,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
 
     try {
-      final res = await _apiClient.post(
-        '/auth/login',
-        requiresAuth: false,
-        body: {
-          'email': email,
-          'password': password,
-          'institutionSlug': institutionSlug,
-          'role': role.nameCode,
-        },
-      );
+      final res = await _apiClient.post(path, requiresAuth: false, body: body);
 
       final accessToken = res['accessToken'];
       final user = res['user'];
@@ -220,24 +269,37 @@ class AuthNotifier extends StateNotifier<AuthState> {
         return false;
       }
 
-      final resolvedSlug = user['institutionSlug']?.toString() ?? institutionSlug;
-      final resolvedRoleStr = user['role']?.toString() ?? role.nameCode;
+      final resolvedSlug =
+          user['institutionSlug']?.toString() ?? institutionSlug;
+      final resolvedRoleStr = user['role']?.toString() ?? expectedRole.nameCode;
+      if (UserRoleExtension.fromString(resolvedRoleStr) != expectedRole) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'نوع الحساب لا يطابق تطبيق الدخول المحدد.',
+        );
+        return false;
+      }
+      final mustChangePassword = res['mustChangePassword'] == true;
 
       await _secureStorage.saveAuthSession(
         token: accessToken.toString(),
         institutionSlug: resolvedSlug,
         userRole: resolvedRoleStr,
-        userEmail: user['email']?.toString() ?? email,
+        userEmail: user['email']?.toString() ?? identifier,
+        mustChangePassword: mustChangePassword,
       );
 
       state = AuthState(
         isInitialized: true,
         isAuthenticated: true,
+        mustChangePassword: mustChangePassword,
         isLoading: false,
         token: accessToken.toString(),
-        email: user['email']?.toString() ?? email,
+        email:
+            user['email']?.toString() ??
+            (expectedRole == UserRole.admin ? identifier : null),
         accountCode: user['accountCode']?.toString(),
-        userName: user['name']?.toString() ?? email.split('@').first,
+        userName: user['name']?.toString() ?? identifier,
         role: UserRoleExtension.fromString(resolvedRoleStr),
         institutionSlug: resolvedSlug,
         emailVerified: user['emailVerified'] == true,
@@ -250,10 +312,56 @@ class AuthNotifier extends StateNotifier<AuthState> {
     } catch (e) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: e.toString(),
+        errorMessage: authErrorMessage(e),
       );
       return false;
     }
+  }
+
+  Future<bool> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    if (!isStrongAccountPassword(newPassword)) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage:
+            'كلمة المرور يجب أن تحتوي 12 خانة على الأقل، بحروف كبيرة وصغيرة ورقم ورمز.',
+      );
+      return false;
+    }
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final result = await _apiClient.post(
+        '/auth/change-password',
+        requiresAuth: true,
+        body: {'currentPassword': currentPassword, 'newPassword': newPassword},
+      );
+      if (result['success'] != true || result['requiresLogin'] != true) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'استجابة غير متوقعة من الخادم.',
+        );
+        return false;
+      }
+      await logout();
+      return true;
+    } catch (error) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: authErrorMessage(error, changingPassword: true),
+      );
+      return false;
+    }
+  }
+
+  void _handleSessionExpired() {
+    unawaited(() async {
+      await logout();
+      state = state.copyWith(
+        errorMessage: 'انتهت الجلسة بعد 30 دقيقة أو تم إبطالها. سجّل الدخول مجدداً.',
+      );
+    }());
   }
 
   Future<bool> sendOtp() async {
@@ -263,10 +371,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       await _apiClient.post(
         '/auth/email/send-otp',
         requiresAuth: false,
-        body: {
-          'email': state.email,
-          'institutionSlug': state.institutionSlug,
-        },
+        body: {'email': state.email, 'institutionSlug': state.institutionSlug},
       );
       state = state.copyWith(isLoading: false);
       return true;
@@ -301,11 +406,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  Future<bool> sendSecondaryEmailOtp({required String email, required bool organization}) async {
+  Future<bool> sendSecondaryEmailOtp({
+    required String email,
+    required bool organization,
+  }) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
       await _apiClient.post(
-        organization ? '/auth/email/organization/send-otp' : '/auth/email/institutional/send-otp',
+        organization
+            ? '/auth/email/organization/send-otp'
+            : '/auth/email/institutional/send-otp',
         requiresAuth: true,
         body: {'email': email.trim()},
       );
@@ -325,7 +435,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
       await _apiClient.post(
-        organization ? '/auth/email/organization/verify-otp' : '/auth/email/institutional/verify-otp',
+        organization
+            ? '/auth/email/organization/verify-otp'
+            : '/auth/email/institutional/verify-otp',
         requiresAuth: true,
         body: {'email': email.trim(), 'otp': otp.trim()},
       );
@@ -359,7 +471,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final user = res['user'];
 
       if (accessToken == null || user == null) {
-        state = state.copyWith(isLoading: false, errorMessage: 'استجابة غير صحيحة من جوجل');
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'استجابة غير صحيحة من جوجل',
+        );
         return false;
       }
 
@@ -377,7 +492,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         token: accessToken.toString(),
         email: user['email']?.toString(),
         userName: user['name']?.toString(),
-        role: UserRoleExtension.fromString(user['role']?.toString() ?? role.nameCode),
+        role: UserRoleExtension.fromString(
+          user['role']?.toString() ?? role.nameCode,
+        ),
         institutionSlug: user['institutionSlug']?.toString() ?? institutionSlug,
         emailVerified: true,
         googleId: user['googleId']?.toString(),
@@ -398,9 +515,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final res = await _apiClient.post(
         '/auth/google/link',
         requiresAuth: true,
-        body: {
-          'idToken': idToken,
-        },
+        body: {'idToken': idToken},
       );
 
       if (res['isGoogleLinked'] == true) {
@@ -423,10 +538,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<bool> unlinkGoogleAccount() async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      await _apiClient.post(
-        '/auth/google/unlink',
-        requiresAuth: true,
-      );
+      await _apiClient.post('/auth/google/unlink', requiresAuth: true);
       state = state.copyWith(
         isLoading: false,
         isGoogleLinked: false,
@@ -467,14 +579,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<bool> deleteAvatar() async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      await _apiClient.delete(
-        '/users/profile/avatar',
-        requiresAuth: true,
-      );
-      state = state.copyWith(
-        isLoading: false,
-        avatarUrl: null,
-      );
+      await _apiClient.delete('/users/profile/avatar', requiresAuth: true);
+      state = state.copyWith(isLoading: false, avatarUrl: null);
       return true;
     } catch (e) {
       state = state.copyWith(isLoading: false, errorMessage: e.toString());
@@ -512,7 +618,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (accessToken != null && user != null) {
         await _secureStorage.saveAuthSession(
           token: accessToken.toString(),
-          institutionSlug: user['institutionSlug']?.toString() ?? institutionSlug,
+          institutionSlug:
+              user['institutionSlug']?.toString() ?? institutionSlug,
           userRole: 'ADMIN',
           userEmail: user['email']?.toString() ?? adminEmail,
         );
@@ -525,17 +632,15 @@ class AuthNotifier extends StateNotifier<AuthState> {
           email: user['email']?.toString() ?? adminEmail,
           userName: user['name']?.toString() ?? adminName,
           role: UserRole.admin,
-          institutionSlug: user['institutionSlug']?.toString() ?? institutionSlug,
+          institutionSlug:
+              user['institutionSlug']?.toString() ?? institutionSlug,
           emailVerified: false,
         );
       }
 
       return true;
     } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: e.toString(),
-      );
+      state = state.copyWith(isLoading: false, errorMessage: e.toString());
       return false;
     }
   }
@@ -574,10 +679,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       return true;
     } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: e.toString(),
-      );
+      state = state.copyWith(isLoading: false, errorMessage: e.toString());
       return false;
     }
   }
@@ -612,7 +714,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (accessToken != null && user != null) {
         await _secureStorage.saveAuthSession(
           token: accessToken.toString(),
-          institutionSlug: user['institutionSlug']?.toString() ?? institutionSlug,
+          institutionSlug:
+              user['institutionSlug']?.toString() ?? institutionSlug,
           userRole: 'STUDENT',
           userEmail: user['email']?.toString() ?? email,
         );
@@ -626,23 +729,20 @@ class AuthNotifier extends StateNotifier<AuthState> {
           accountCode: user['accountCode']?.toString(),
           userName: user['name']?.toString() ?? name,
           role: UserRole.student,
-          institutionSlug: user['institutionSlug']?.toString() ?? institutionSlug,
+          institutionSlug:
+              user['institutionSlug']?.toString() ?? institutionSlug,
           emailVerified: false,
         );
       }
 
       return true;
     } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: e.toString(),
-      );
+      state = state.copyWith(isLoading: false, errorMessage: e.toString());
       return false;
     }
   }
 
   Future<void> logout() async {
-    await _secureStorage.clearSession();
     state = AuthState(
       isInitialized: true,
       isAuthenticated: false,
@@ -658,6 +758,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       isGoogleLinked: false,
       avatarUrl: null,
     );
+    await _secureStorage.clearSession();
   }
 
   void setRole(UserRole role) {
@@ -669,6 +770,7 @@ class AuthListenable extends ChangeNotifier {
   AuthListenable(Ref ref) {
     ref.listen<AuthState>(authProvider, (previous, next) {
       if (previous?.isAuthenticated != next.isAuthenticated ||
+          previous?.mustChangePassword != next.mustChangePassword ||
           previous?.isInitialized != next.isInitialized ||
           previous?.role != next.role ||
           previous?.avatarUrl != next.avatarUrl ||

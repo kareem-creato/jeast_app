@@ -6,6 +6,7 @@ import '../../../core/l10n/locale_provider.dart';
 import '../../../core/tenancy/tenancy_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../domain/user_role.dart';
+import '../domain/auth_validation.dart';
 import '../providers/auth_provider.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -17,7 +18,7 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
+  final _identifierController = TextEditingController();
   final _passwordController = TextEditingController();
   late TextEditingController _slugController;
   UserRole _selectedRole = UserRole.student;
@@ -38,7 +39,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   void dispose() {
-    _emailController.dispose();
+    _identifierController.dispose();
     _passwordController.dispose();
     _slugController.dispose();
     super.dispose();
@@ -48,21 +49,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (_formKey.currentState?.validate() ?? false) {
       final slug = _slugController.text.trim();
 
-      ref.read(tenancyProvider.notifier).updateInstitution(
+      ref
+          .read(tenancyProvider.notifier)
+          .updateInstitution(
             slug: slug,
             id: 'inst_${slug}_id',
             name: 'مؤسسة ($slug)',
           );
 
-      final success = await ref.read(authProvider.notifier).login(
-            email: _emailController.text.trim(),
-            password: _passwordController.text,
-            institutionSlug: slug,
-            role: _selectedRole,
-          );
+      final notifier = ref.read(authProvider.notifier);
+      final success = _selectedRole == UserRole.admin
+          ? await notifier.loginInstitutionAdmin(
+              email: _identifierController.text.trim(),
+              password: _passwordController.text,
+              institutionSlug: slug,
+            )
+          : await notifier.loginWithAccountCode(
+              accountCode: _identifierController.text.trim(),
+              password: _passwordController.text,
+              institutionSlug: slug,
+              expectedRole: _selectedRole,
+            );
 
       if (success && mounted) {
-        context.go('/dashboard');
+        context.go(
+          ref.read(authProvider).mustChangePassword
+              ? '/change-password'
+              : '/dashboard',
+        );
       }
     }
   }
@@ -83,7 +97,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             icon: const Icon(Icons.language, color: Colors.white),
             label: Text(
               strings.switchLanguage,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
         ],
@@ -94,7 +111,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 500),
             child: Card(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
               child: Padding(
                 padding: const EdgeInsets.all(32.0),
                 child: Form(
@@ -120,7 +139,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       Text(
                         strings.appTitle,
                         textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(
                               fontWeight: FontWeight.bold,
                               color: AppTheme.primaryDark,
                             ),
@@ -130,8 +150,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         strings.loginTitle,
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: Colors.grey[600],
-                            ),
+                          color: Colors.grey[600],
+                        ),
                       ),
                       const SizedBox(height: 24),
 
@@ -147,7 +167,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       // Step 1: Institution Selection / Slug Field (institutionSlug)
                       Text(
                         strings.institutionSlugLabel,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                       const SizedBox(height: 6),
                       TextFormField(
@@ -155,7 +178,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         decoration: InputDecoration(
                           prefixIcon: const Icon(Icons.business_rounded),
                           suffixIcon: PopupMenuButton<String>(
-                            icon: const Icon(Icons.arrow_drop_down_circle_outlined),
+                            icon: const Icon(
+                              Icons.arrow_drop_down_circle_outlined,
+                            ),
                             onSelected: (String slug) {
                               setState(() {
                                 _slugController.text = slug;
@@ -165,40 +190,67 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               return _sampleInstitutions.map((inst) {
                                 return PopupMenuItem<String>(
                                   value: inst['slug'],
-                                  child: Text('${inst['name']} (${inst['slug']})'),
+                                  child: Text(
+                                    '${inst['name']} (${inst['slug']})',
+                                  ),
                                 );
                               }).toList();
                             },
                           ),
                           hintText: 'jeasr-demo',
                         ),
-                        validator: (value) =>
-                            value == null || value.isEmpty ? 'يرجى إدخال رمز المؤسسة (institutionSlug)' : null,
+                        validator: (value) => value == null || value.isEmpty
+                            ? 'يرجى إدخال رمز المؤسسة (institutionSlug)'
+                            : null,
                       ),
                       const SizedBox(height: 16),
 
-                      // Email Field
+                      // Account code for student/faculty; personal email for institution admin.
                       Text(
-                        strings.emailLabel,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        _selectedRole == UserRole.admin
+                            ? strings.emailLabel
+                            : 'الكود الفريد (5 أحرف و5 أرقام)',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                       const SizedBox(height: 6),
                       TextFormField(
-                        controller: _emailController,
-                        keyboardType: TextInputType.emailAddress,
-                        decoration: const InputDecoration(
-                          prefixIcon: Icon(Icons.email_outlined),
-                          hintText: 'البريد الشخصي أو كود الحساب',
+                        controller: _identifierController,
+                        keyboardType: _selectedRole == UserRole.admin
+                            ? TextInputType.emailAddress
+                            : TextInputType.text,
+                        decoration: InputDecoration(
+                          prefixIcon: Icon(
+                            _selectedRole == UserRole.admin
+                                ? Icons.email_outlined
+                                : Icons.badge_outlined,
+                          ),
+                          hintText: _selectedRole == UserRole.admin
+                              ? 'admin@jeasr.edu'
+                              : 'A1b2C3d4E5',
                         ),
-                        validator: (value) =>
-                            value == null || value.isEmpty ? 'يرجى إدخال البريد الإلكتروني' : null,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'هذا الحقل مطلوب';
+                          }
+                          if (_selectedRole != UserRole.admin &&
+                              !isValidAccountCode(value.trim())) {
+                            return 'أدخل 5 أحرف إنجليزية و5 أرقام';
+                          }
+                          return null;
+                        },
                       ),
                       const SizedBox(height: 16),
 
                       // Password Field
                       Text(
                         strings.passwordLabel,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                       const SizedBox(height: 6),
                       TextFormField(
@@ -208,7 +260,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           prefixIcon: const Icon(Icons.lock_outline),
                           suffixIcon: IconButton(
                             icon: Icon(
-                              _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                              _obscurePassword
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
                             ),
                             onPressed: () {
                               setState(() {
@@ -217,31 +271,47 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             },
                           ),
                         ),
-                        validator: (value) =>
-                            value == null || value.isEmpty ? 'يرجى إدخال كلمة المرور' : null,
+                        validator: (value) => value == null || value.isEmpty
+                            ? 'يرجى إدخال كلمة المرور'
+                            : null,
                       ),
                       const SizedBox(height: 20),
 
                       // 3 Roles Selector (student, faculty, admin)
                       Text(
                         strings.roleSelectLabel,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          _buildRoleChoiceChip(UserRole.student, strings.roleStudent),
-                          _buildRoleChoiceChip(UserRole.faculty, strings.roleFaculty),
-                          _buildRoleChoiceChip(UserRole.admin, strings.roleAdmin),
+                          _buildRoleChoiceChip(
+                            UserRole.student,
+                            strings.roleStudent,
+                          ),
+                          _buildRoleChoiceChip(
+                            UserRole.faculty,
+                            strings.roleFaculty,
+                          ),
+                          _buildRoleChoiceChip(
+                            UserRole.admin,
+                            strings.roleAdmin,
+                          ),
                         ],
                       ),
                       const SizedBox(height: 20),
 
                       // Security Storage Indicator Badge
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.teal.shade50,
                           borderRadius: BorderRadius.circular(10),
@@ -249,12 +319,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.security_rounded, size: 16, color: AppTheme.primaryTeal),
+                            const Icon(
+                              Icons.security_rounded,
+                              size: 16,
+                              color: AppTheme.primaryTeal,
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 strings.secureStorageBadge,
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primaryDark),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.primaryDark,
+                                ),
                               ),
                             ),
                           ],
@@ -267,7 +345,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         onPressed: _handleLogin,
                         child: Text(
                           strings.loginButton,
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
                     ],

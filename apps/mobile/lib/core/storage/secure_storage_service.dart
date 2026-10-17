@@ -6,26 +6,36 @@ class SecureStorageService {
   static const String _keyInstitutionSlug = 'jeasr_institution_slug_secure';
   static const String _keyUserRole = 'jeasr_user_role_secure';
   static const String _keyUserEmail = 'jeasr_user_email_secure';
+  static const String _keyMustChangePassword =
+      'jeasr_must_change_password_secure';
 
   final FlutterSecureStorage _storage;
 
   SecureStorageService([FlutterSecureStorage? storage])
-      : _storage = storage ??
-            const FlutterSecureStorage(
-              aOptions: AndroidOptions(encryptedSharedPreferences: true),
-              iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
-            );
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            aOptions: AndroidOptions(encryptedSharedPreferences: true),
+            iOptions: IOSOptions(
+              accessibility: KeychainAccessibility.first_unlock,
+            ),
+          );
 
   Future<void> saveAuthSession({
     required String token,
     required String institutionSlug,
     required String userRole,
     required String userEmail,
+    bool mustChangePassword = false,
   }) async {
     await _storage.write(key: _keyJwtToken, value: token);
     await _storage.write(key: _keyInstitutionSlug, value: institutionSlug);
     await _storage.write(key: _keyUserRole, value: userRole);
     await _storage.write(key: _keyUserEmail, value: userEmail);
+    await _storage.write(
+      key: _keyMustChangePassword,
+      value: mustChangePassword ? 'true' : 'false',
+    );
   }
 
   Future<String?> getAuthToken() async {
@@ -41,12 +51,14 @@ class SecureStorageService {
     final slug = await _storage.read(key: _keyInstitutionSlug);
     final role = await _storage.read(key: _keyUserRole);
     final email = await _storage.read(key: _keyUserEmail);
+    final mustChangePassword = await _storage.read(key: _keyMustChangePassword);
 
     return {
       'token': token,
       'institutionSlug': slug,
       'userRole': role,
       'userEmail': email,
+      'mustChangePassword': mustChangePassword,
     };
   }
 
@@ -55,6 +67,7 @@ class SecureStorageService {
     await _storage.delete(key: _keyInstitutionSlug);
     await _storage.delete(key: _keyUserRole);
     await _storage.delete(key: _keyUserEmail);
+    await _storage.delete(key: _keyMustChangePassword);
   }
 }
 

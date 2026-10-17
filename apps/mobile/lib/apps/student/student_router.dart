@@ -12,6 +12,7 @@ import '../../features/profile/presentation/user_profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
 import '../../features/auth/domain/user_role.dart';
+import '../../features/auth/presentation/change_password_screen.dart';
 
 final studentRouterStateProvider = Provider<GoRouter>((ref) {
   final refreshListenable = ref.watch(authListenableProvider);
@@ -20,10 +21,7 @@ final studentRouterStateProvider = Provider<GoRouter>((ref) {
     initialLocation: '/splash',
     refreshListenable: refreshListenable,
     routes: [
-      GoRoute(
-        path: '/',
-        redirect: (context, state) => '/student-home',
-      ),
+      GoRoute(path: '/', redirect: (context, state) => '/student-home'),
       GoRoute(
         path: '/splash',
         builder: (context, state) => const StudentSplashScreen(),
@@ -35,6 +33,11 @@ final studentRouterStateProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/student-register',
         builder: (context, state) => const StudentRegistrationScreen(),
+      ),
+      GoRoute(
+        path: '/change-password',
+        builder: (context, state) =>
+            const ChangePasswordScreen(loginPath: '/student-login'),
       ),
       GoRoute(
         path: '/student-home',
@@ -79,6 +82,8 @@ final studentRouterStateProvider = Provider<GoRouter>((ref) {
         return null;
       }
 
+      if (state.matchedLocation == '/student-register') return '/student-login';
+
       final isRoot = state.matchedLocation == '/';
       final isSplash = state.matchedLocation == '/splash';
       final isLogin = state.matchedLocation == '/student-login';
@@ -88,8 +93,14 @@ final studentRouterStateProvider = Provider<GoRouter>((ref) {
         return isLogin ? null : '/student-login';
       }
 
+      if (authState.isAuthenticated && authState.mustChangePassword) {
+        return state.matchedLocation == '/change-password'
+            ? null
+            : '/change-password';
+      }
+
       if (!authState.isAuthenticated) {
-        if (!isSplash && !isLogin && !isRegister) {
+        if (!isSplash && !isLogin) {
           return '/student-login';
         }
         return null;

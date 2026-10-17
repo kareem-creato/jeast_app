@@ -14,39 +14,45 @@ class StudentLoginScreen extends ConsumerStatefulWidget {
 }
 
 class _StudentLoginScreenState extends ConsumerState<StudentLoginScreen> {
-  final _emailController = TextEditingController();
+  final _accountCodeController = TextEditingController();
   final _passwordController = TextEditingController();
   final _institutionSlugController = TextEditingController(text: 'jeasr-demo');
 
   @override
   void dispose() {
-    _emailController.dispose();
+    _accountCodeController.dispose();
     _passwordController.dispose();
     _institutionSlugController.dispose();
     super.dispose();
   }
 
   void _handleLogin() async {
-    final email = _emailController.text.trim();
-    final password = _passwordController.text.trim();
+    final accountCode = _accountCodeController.text.trim();
+    final password = _passwordController.text;
     final slug = _institutionSlugController.text.trim();
 
-    if (email.isEmpty || password.isEmpty || slug.isEmpty) {
+    if (accountCode.isEmpty || password.isEmpty || slug.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('يرجى ملء جميع البيانات المطلوبة')),
       );
       return;
     }
 
-    final success = await ref.read(authProvider.notifier).login(
-          email: email,
+    final success = await ref
+        .read(authProvider.notifier)
+        .loginWithAccountCode(
+          accountCode: accountCode,
           password: password,
           institutionSlug: slug,
-          role: UserRole.student,
+          expectedRole: UserRole.student,
         );
 
     if (success && mounted) {
-      context.go('/student-home');
+      context.go(
+        ref.read(authProvider).mustChangePassword
+            ? '/change-password'
+            : '/student-home',
+      );
     }
   }
 
@@ -56,113 +62,138 @@ class _StudentLoginScreenState extends ConsumerState<StudentLoginScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final cardColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final titleColor = isDark ? AppColors.darkTextPrimary : AppColors.deepMidnightBlue;
-    final subtitleColor = isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted;
+    final titleColor = isDark
+        ? AppColors.darkTextPrimary
+        : AppColors.deepMidnightBlue;
+    final subtitleColor = isDark
+        ? AppColors.darkTextMuted
+        : AppColors.lightTextMuted;
 
     return Scaffold(
       backgroundColor: AppColors.deepMidnightBlue,
       body: Theme(
         data: Theme.of(context).copyWith(
-          colorScheme: Theme.of(context).colorScheme.copyWith(primary: AppColors.studentAccent),
+          colorScheme: Theme.of(
+            context,
+          ).colorScheme.copyWith(primary: AppColors.studentAccent),
         ),
         child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 440),
-            padding: const EdgeInsets.all(32),
-            decoration: BoxDecoration(
-              color: cardColor,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
-              boxShadow: [
-                BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 20),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                    ),
-                    child: ClipOval(
-                      child: Image.asset('assets/brand/jeasr_logo.jpg', width: 72, height: 72, fit: BoxFit.cover),
-                    ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24.0),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 440),
+              padding: const EdgeInsets.all(32),
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    blurRadius: 20,
                   ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'تسجيل الدخول - جسر الطالب',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: titleColor),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'jeasr Student Login',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 13, color: subtitleColor, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 24),
-
-                if (authState.errorMessage != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.red.shade900.withValues(alpha: 0.3) : Colors.red.shade50,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.red.shade300),
-                    ),
-                    child: Text(
-                      authState.errorMessage!,
-                      style: TextStyle(color: isDark ? Colors.red.shade200 : Colors.red.shade900, fontSize: 13, fontWeight: FontWeight.bold),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: ClipOval(
+                        child: Image.asset(
+                          'assets/brand/jeasr_logo.jpg',
+                          width: 72,
+                          height: 72,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 16),
-                ],
-
-                JeasrTextField(
-                  label: 'معرف المؤسسة التعليمية (Slug)',
-                  hint: 'jeasr-demo',
-                  controller: _institutionSlugController,
-                  prefixIcon: Icons.account_balance_outlined,
-                ),
-                const SizedBox(height: 16),
-                JeasrTextField(
-                  label: 'البريد الإلكتروني للطالب',
-                  hint: 'student@jeasr.edu',
-                  controller: _emailController,
-                  prefixIcon: Icons.email_outlined,
-                ),
-                const SizedBox(height: 16),
-                JeasrTextField(
-                  label: 'كلمة المرور',
-                  isPassword: true,
-                  controller: _passwordController,
-                  prefixIcon: Icons.lock_outline,
-                ),
-                const SizedBox(height: 24),
-
-                JeasrButton(
-                  label: 'دخول حساب الطالب',
-                  onPressed: _handleLogin,
-                  isLoading: authState.isLoading,
-                ),
-                const SizedBox(height: 16),
-                TextButton(
-                  onPressed: () => context.go('/student-register'),
-                  child: Text(
-                    'إنشاء حساب طالب جديد وتسكينه الأكاديمي',
-                    style: TextStyle(color: isDark ? AppColors.warmGold : AppColors.studentAccent, fontWeight: FontWeight.bold),
+                  Text(
+                    'تسجيل الدخول - جسر الطالب',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: titleColor,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 4),
+                  Text(
+                    'jeasr Student Login',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: subtitleColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+
+                  if (authState.errorMessage != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.red.shade900.withValues(alpha: 0.3)
+                            : Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.red.shade300),
+                      ),
+                      child: Text(
+                        authState.errorMessage!,
+                        style: TextStyle(
+                          color: isDark
+                              ? Colors.red.shade200
+                              : Colors.red.shade900,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  JeasrTextField(
+                    label: 'معرف المؤسسة التعليمية (Slug)',
+                    hint: 'jeasr-demo',
+                    controller: _institutionSlugController,
+                    prefixIcon: Icons.account_balance_outlined,
+                  ),
+                  const SizedBox(height: 16),
+                  JeasrTextField(
+                    label: 'الكود الفريد للطالب',
+                    hint: 'A1b2C3d4E5',
+                    controller: _accountCodeController,
+                    prefixIcon: Icons.badge_outlined,
+                  ),
+                  const SizedBox(height: 16),
+                  JeasrTextField(
+                    label: 'كلمة المرور',
+                    isPassword: true,
+                    controller: _passwordController,
+                    prefixIcon: Icons.lock_outline,
+                  ),
+                  const SizedBox(height: 24),
+
+                  JeasrButton(
+                    label: 'دخول حساب الطالب',
+                    onPressed: _handleLogin,
+                    isLoading: authState.isLoading,
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ),
             ),
           ),
-        ),
         ),
       ),
     );

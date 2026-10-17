@@ -16,6 +16,7 @@ import '../../features/profile/presentation/user_profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
 import '../../features/auth/domain/user_role.dart';
+import '../../features/auth/presentation/change_password_screen.dart';
 
 final institutionRouterStateProvider = Provider<GoRouter>((ref) {
   final refreshListenable = ref.watch(authListenableProvider);
@@ -24,10 +25,7 @@ final institutionRouterStateProvider = Provider<GoRouter>((ref) {
     initialLocation: '/splash',
     refreshListenable: refreshListenable,
     routes: [
-      GoRoute(
-        path: '/',
-        redirect: (context, state) => '/institution-home',
-      ),
+      GoRoute(path: '/', redirect: (context, state) => '/institution-home'),
       GoRoute(
         path: '/splash',
         builder: (context, state) => const InstitutionSplashScreen(),
@@ -39,6 +37,11 @@ final institutionRouterStateProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/institution-register',
         builder: (context, state) => const InstitutionRegistrationScreen(),
+      ),
+      GoRoute(
+        path: '/change-password',
+        builder: (context, state) =>
+            const ChangePasswordScreen(loginPath: '/institution-login'),
       ),
       GoRoute(
         path: '/institution-home',
@@ -54,7 +57,8 @@ final institutionRouterStateProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/admin-levels',
-        builder: (context, state) => const AdminAcademicLevelsManagementScreen(),
+        builder: (context, state) =>
+            const AdminAcademicLevelsManagementScreen(),
       ),
       GoRoute(
         path: '/admin-faculty',
@@ -103,6 +107,12 @@ final institutionRouterStateProvider = Provider<GoRouter>((ref) {
 
       if (authState.isAuthenticated && authState.role != UserRole.admin) {
         return isLogin ? null : '/institution-login';
+      }
+
+      if (authState.isAuthenticated && authState.mustChangePassword) {
+        return state.matchedLocation == '/change-password'
+            ? null
+            : '/change-password';
       }
 
       if (!authState.isAuthenticated) {

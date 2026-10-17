@@ -1110,44 +1110,51 @@ class _FacultyCourseDetailsScreenState
                     ),
                   ],
                 ),
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 4,
+                child: Material(
+                  color: Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  leading: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.burgundy.withValues(alpha: 0.1),
-                      shape: BoxShape.circle,
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 4,
                     ),
-                    child: const Icon(
-                      Icons.assignment_outlined,
-                      size: 20,
-                      color: AppColors.burgundy,
+                    leading: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.burgundy.withValues(alpha: 0.1),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.assignment_outlined,
+                        size: 20,
+                        color: AppColors.burgundy,
+                      ),
                     ),
-                  ),
-                  title: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.deepMidnightBlue,
+                    title: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.deepMidnightBlue,
+                      ),
                     ),
-                  ),
-                  subtitle: Text(
-                    'الدرجة: $maxScore | التسليمات: $submissionsCount${dueDate != null ? " | الاستحقاق: ${dueDate.substring(0, 10)}" : ""}',
-                    style: const TextStyle(
-                      fontSize: 11,
+                    subtitle: Text(
+                      'الدرجة: $maxScore | التسليمات: $submissionsCount${dueDate != null ? " | الاستحقاق: ${dueDate.substring(0, 10)}" : ""}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.lightTextMuted,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 14,
                       color: AppColors.lightTextMuted,
                     ),
+                    onTap: () => context.push('/faculty-assignments/$id'),
                   ),
-                  trailing: const Icon(
-                    Icons.arrow_forward_ios_rounded,
-                    size: 14,
-                    color: AppColors.lightTextMuted,
-                  ),
-                  onTap: () => context.push('/faculty-assignments/$id'),
                 ),
               );
             },

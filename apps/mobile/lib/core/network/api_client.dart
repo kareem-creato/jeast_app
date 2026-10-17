@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,8 @@ class ApiException implements Exception {
 
 class ApiClient {
   final SecureStorageService _storage;
+  final http.Client _client;
+  VoidCallback? onSessionExpired;
   static String get baseUrl {
     const configured = String.fromEnvironment('JEASR_API_BASE_URL');
     if (configured.isNotEmpty) return configured;
@@ -26,7 +29,8 @@ class ApiClient {
     return 'http://127.0.0.1:3000';
   }
 
-  ApiClient(this._storage);
+  ApiClient(this._storage, {http.Client? client})
+    : _client = client ?? http.Client();
 
   Future<Map<String, String>> _getHeaders({bool requiresAuth = true}) async {
     final headers = <String, String>{
@@ -44,7 +48,11 @@ class ApiClient {
     return headers;
   }
 
-  dynamic _processResponse(http.Response response) {
+  dynamic _processResponse(
+    http.Response response, {
+    required String path,
+    required bool requiresAuth,
+  }) {
     dynamic decoded;
     try {
       decoded = jsonDecode(utf8.decode(response.bodyBytes));
@@ -53,11 +61,17 @@ class ApiClient {
     }
 
     if (response.statusCode == 401) {
-      _storage.clearSession();
-      String msg = 'انتهت الجلسة أو غير مصرح، يرجى إعادة تسجيل الدخول';
-      if (decoded is Map && decoded['message'] != null) {
-        msg = decoded['message'].toString();
+      if (requiresAuth && path != '/auth/change-password') {
+        unawaited(_storage.clearSession());
+        onSessionExpired?.call();
+        throw ApiException(
+          'انتهت الجلسة. سجّل الدخول مجدداً للمتابعة.',
+          statusCode: 401,
+        );
       }
+      final msg = decoded is Map && decoded['message'] != null
+          ? decoded['message'].toString()
+          : 'بيانات الدخول غير صحيحة';
       throw ApiException(msg, statusCode: 401);
     }
 
@@ -78,65 +92,95 @@ class ApiClient {
     throw ApiException(message, statusCode: response.statusCode);
   }
 
-  Future<dynamic> get(String path, {bool requiresAuth = true, Map<String, String>? queryParams}) async {
+  Future<dynamic> get(
+    String path, {
+    bool requiresAuth = true,
+    Map<String, String>? queryParams,
+  }) async {
     try {
       final headers = await _getHeaders(requiresAuth: requiresAuth);
-      final uri = Uri.parse('$baseUrl$path').replace(queryParameters: queryParams);
-      final response = await http.get(uri, headers: headers);
-      return _processResponse(response);
+      final uri = Uri.parse(
+        '$baseUrl$path',
+      ).replace(queryParameters: queryParams);
+      final response = await _client.get(uri, headers: headers);
+      return _processResponse(response, path: path, requiresAuth: requiresAuth);
     } on SocketException catch (_) {
-      throw ApiException('تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.', statusCode: 503);
+      throw ApiException(
+        'تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.',
+        statusCode: 503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('خطأ في شبكة الاتصال: ${e.message}', statusCode: 503);
     }
   }
 
-  Future<dynamic> post(String path, {dynamic body, bool requiresAuth = true}) async {
+  Future<dynamic> post(
+    String path, {
+    dynamic body,
+    bool requiresAuth = true,
+  }) async {
     try {
       final headers = await _getHeaders(requiresAuth: requiresAuth);
       final uri = Uri.parse('$baseUrl$path');
-      final response = await http.post(
+      final response = await _client.post(
         uri,
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
       );
-      return _processResponse(response);
+      return _processResponse(response, path: path, requiresAuth: requiresAuth);
     } on SocketException catch (_) {
-      throw ApiException('تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.', statusCode: 503);
+      throw ApiException(
+        'تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.',
+        statusCode: 503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('خطأ في شبكة الاتصال: ${e.message}', statusCode: 503);
     }
   }
 
-  Future<dynamic> put(String path, {dynamic body, bool requiresAuth = true}) async {
+  Future<dynamic> put(
+    String path, {
+    dynamic body,
+    bool requiresAuth = true,
+  }) async {
     try {
       final headers = await _getHeaders(requiresAuth: requiresAuth);
       final uri = Uri.parse('$baseUrl$path');
-      final response = await http.put(
+      final response = await _client.put(
         uri,
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
       );
-      return _processResponse(response);
+      return _processResponse(response, path: path, requiresAuth: requiresAuth);
     } on SocketException catch (_) {
-      throw ApiException('تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.', statusCode: 503);
+      throw ApiException(
+        'تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.',
+        statusCode: 503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('خطأ في شبكة الاتصال: ${e.message}', statusCode: 503);
     }
   }
 
-  Future<dynamic> patch(String path, {dynamic body, bool requiresAuth = true}) async {
+  Future<dynamic> patch(
+    String path, {
+    dynamic body,
+    bool requiresAuth = true,
+  }) async {
     try {
       final headers = await _getHeaders(requiresAuth: requiresAuth);
       final uri = Uri.parse('$baseUrl$path');
-      final response = await http.patch(
+      final response = await _client.patch(
         uri,
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
       );
-      return _processResponse(response);
+      return _processResponse(response, path: path, requiresAuth: requiresAuth);
     } on SocketException catch (_) {
-      throw ApiException('تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.', statusCode: 503);
+      throw ApiException(
+        'تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.',
+        statusCode: 503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('خطأ في شبكة الاتصال: ${e.message}', statusCode: 503);
     }
@@ -146,10 +190,13 @@ class ApiClient {
     try {
       final headers = await _getHeaders(requiresAuth: requiresAuth);
       final uri = Uri.parse('$baseUrl$path');
-      final response = await http.delete(uri, headers: headers);
-      return _processResponse(response);
+      final response = await _client.delete(uri, headers: headers);
+      return _processResponse(response, path: path, requiresAuth: requiresAuth);
     } on SocketException catch (_) {
-      throw ApiException('تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.', statusCode: 503);
+      throw ApiException(
+        'تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.',
+        statusCode: 503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('خطأ في شبكة الاتصال: ${e.message}', statusCode: 503);
     }
@@ -182,11 +229,14 @@ class ApiClient {
       );
       request.files.add(multipartFile);
 
-      final streamedResponse = await request.send();
+      final streamedResponse = await _client.send(request);
       final response = await http.Response.fromStream(streamedResponse);
-      return _processResponse(response);
+      return _processResponse(response, path: path, requiresAuth: requiresAuth);
     } on SocketException catch (_) {
-      throw ApiException('تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.', statusCode: 503);
+      throw ApiException(
+        'تعذر الاتصال بخادم Backend على ($baseUrl). يرجى التأكد من تشغيل الخادم.',
+        statusCode: 503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('خطأ في شبكة الاتصال: ${e.message}', statusCode: 503);
     }

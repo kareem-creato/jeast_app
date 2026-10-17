@@ -15,6 +15,7 @@ import '../../features/profile/presentation/user_profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
 import '../../features/auth/domain/user_role.dart';
+import '../../features/auth/presentation/change_password_screen.dart';
 
 final facultyRouterStateProvider = Provider<GoRouter>((ref) {
   final refreshListenable = ref.watch(authListenableProvider);
@@ -23,10 +24,7 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
     initialLocation: '/splash',
     refreshListenable: refreshListenable,
     routes: [
-      GoRoute(
-        path: '/',
-        redirect: (context, state) => '/faculty-home',
-      ),
+      GoRoute(path: '/', redirect: (context, state) => '/faculty-home'),
       GoRoute(
         path: '/splash',
         builder: (context, state) => const FacultySplashScreen(),
@@ -38,6 +36,11 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/faculty-register',
         builder: (context, state) => const FacultyRegistrationScreen(),
+      ),
+      GoRoute(
+        path: '/change-password',
+        builder: (context, state) =>
+            const ChangePasswordScreen(loginPath: '/faculty-login'),
       ),
       GoRoute(
         path: '/faculty-home',
@@ -93,6 +96,8 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
         return null;
       }
 
+      if (state.matchedLocation == '/faculty-register') return '/faculty-login';
+
       final isRoot = state.matchedLocation == '/';
       final isSplash = state.matchedLocation == '/splash';
       final isLogin = state.matchedLocation == '/faculty-login';
@@ -102,8 +107,14 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
         return isLogin ? null : '/faculty-login';
       }
 
+      if (authState.isAuthenticated && authState.mustChangePassword) {
+        return state.matchedLocation == '/change-password'
+            ? null
+            : '/change-password';
+      }
+
       if (!authState.isAuthenticated) {
-        if (!isSplash && !isLogin && !isRegister) {
+        if (!isSplash && !isLogin) {
           return '/faculty-login';
         }
         return null;
