@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { AccountCodeCollisionError, createAccountCodeWithRetry } from './account-code';
 
+jest.setTimeout(30_000);
+
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
 function assertLocalTestDatabase(url: string): void {

@@ -4,6 +4,8 @@ import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import { PrismaService } from '../../core/database/prisma.service';
 
+jest.setTimeout(30_000);
+
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl) {
   const url = new URL(databaseUrl);

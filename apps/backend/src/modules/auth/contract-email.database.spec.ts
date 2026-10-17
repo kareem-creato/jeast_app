@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PrismaClient, Role } from '@prisma/client';
 
+jest.setTimeout(30_000);
+
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl) {
   const url = new URL(databaseUrl);

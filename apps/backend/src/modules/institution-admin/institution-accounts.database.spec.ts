@@ -4,6 +4,8 @@ import * as bcrypt from 'bcryptjs';
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { InstitutionAccountsService } from './institution-accounts.service';
 
+jest.setTimeout(30_000);
+
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl) {
   const url = new URL(databaseUrl);
