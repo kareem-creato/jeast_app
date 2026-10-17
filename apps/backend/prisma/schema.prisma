@@ -114,6 +114,7 @@ model Institution {
   learningIdentitySnapshots LearningIdentitySnapshot[]
   accountCodes              AccountCode[]
   loginEvents               LoginEvent[]
+  credentialEmailJobs       CredentialEmailJob[]
 
   facultyDepartments    FacultyDepartment[]
   facultyAcademicLevels FacultyAcademicLevel[]
@@ -195,6 +196,7 @@ model AcademicLevel {
 model User {
   id                           String     @id @default(uuid())
   email                        String
+  username                     String?
   accountCode                  String?    @unique
   institutionalEmail           String?    @unique
   institutionalEmailPending    String?
@@ -241,11 +243,13 @@ model User {
   accountCodeRecords    AccountCode[] @relation("AccountCodeAccount")
   createdAccountCodes   AccountCode[] @relation("AccountCodeCreator")
   loginEvents           LoginEvent[]
+  credentialEmailJobs   CredentialEmailJob[]
 
   mustChangePassword Boolean @default(false) @map("must_change_password")
   tokenVersion       Int     @default(0) @map("token_version")
 
   @@index([institutionId])
+  @@unique([institutionId, username])
   @@index([email])
   @@index([departmentId])
   @@index([academicLevelId])
@@ -308,6 +312,29 @@ model AccountAuditLog {
   @@index([actorId, createdAt])
   @@index([targetAccountId, createdAt])
   @@map("account_audit_logs")
+}
+
+model CredentialEmailJob {
+  id              String   @id @default(uuid())
+  accountId       String   @map("account_id")
+  institutionId   String   @map("institution_id")
+  recipient       String
+  encryptedSecret String   @map("encrypted_secret")
+  iv              String   @db.VarChar(32)
+  authTag         String   @map("auth_tag") @db.VarChar(32)
+  status          String   @default("pending") @db.VarChar(16)
+  attemptCount    Int      @default(0) @map("attempt_count")
+  resendCount     Int      @default(0) @map("resend_count")
+  lastError       String?  @map("last_error") @db.VarChar(64)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  account     User        @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@index([institutionId, status, updatedAt])
+  @@index([accountId, updatedAt])
+  @@map("credential_email_jobs")
 }
 
 model Course {

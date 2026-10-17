@@ -12,6 +12,14 @@ import {
 } from 'class-validator';
 
 export class CreateFacultyAccountDto {
+  @ApiPropertyOptional({ example: 'ahmed.mahmoud', description: 'يُولّد تلقائياً عند إغفاله' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(2)
+  @MaxLength(80)
+  username?: string;
+
   @ApiProperty({ example: 'د. أحمد محمود' })
   @IsString()
   @IsNotEmpty()
@@ -49,6 +57,14 @@ export class CreateFacultyAccountDto {
 }
 
 export class CreateStudentAccountDto {
+  @ApiPropertyOptional({ example: 'khaled.abdullah', description: 'يُولّد تلقائياً عند إغفاله' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(2)
+  @MaxLength(80)
+  username?: string;
+
   @ApiProperty({ example: 'خالد عبد الله' })
   @IsString()
   @IsNotEmpty()

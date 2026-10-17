@@ -10,12 +10,14 @@ describe('InstitutionAccountsService', () => {
   const validPassword = 'StrongPassword123!';
   const facultyDto: CreateFacultyAccountDto = {
     name: 'د. أحمد محمود',
+    username: 'ahmed.mahmoud',
     email: 'ahmed@example.test',
     password: validPassword,
     academicTitle: 'أستاذ دكتور',
   };
   const studentDto: CreateStudentAccountDto = {
     name: 'خالد عبد الله',
+    username: 'khaled.abdullah',
     email: 'khaled@example.test',
     password: validPassword,
     departmentId: 'department-a',
@@ -23,7 +25,8 @@ describe('InstitutionAccountsService', () => {
   };
 
   const tx = {
-    user: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
+    user: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    credentialEmailJob: { create: jest.fn(), updateMany: jest.fn(), findFirst: jest.fn() },
     department: { findFirst: jest.fn() },
     academicLevel: { findFirst: jest.fn() },
     accountAuditLog: { create: jest.fn() },
@@ -33,8 +36,11 @@ describe('InstitutionAccountsService', () => {
   let nextUserId = 0;
   const prisma = {
     user: { findFirst: jest.fn() },
+    institution: { findUnique: jest.fn() },
+    credentialEmailJob: { create: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn(),
   };
+  const email = { sendAccountCredentialsEmail: jest.fn() };
   let service: InstitutionAccountsService;
 
   const withTenant = <T>(who: typeof actor, callback: () => T): T =>
@@ -45,9 +51,11 @@ describe('InstitutionAccountsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY = 'a'.repeat(64);
     nextUserId = 0;
     tx.user.findMany.mockResolvedValue([]);
     tx.user.findFirst.mockResolvedValue(null);
+    tx.user.updateMany.mockResolvedValue({ count: 1 });
     tx.user.create.mockImplementation(({ data, select }: any) => ({
       id: `account-${++nextUserId}`,
       name: data.name,
@@ -82,14 +90,37 @@ describe('InstitutionAccountsService', () => {
       if (sql.includes('INSERT INTO "users"')) {
         return Promise.resolve([{
           id: values[0], name: values[1], email: values[2], role: values[4], status: values[5],
-          institutionId: values[6], departmentId: values[7], academicLevelId: values[8],
-          academicTitle: values[9], accountCode: null, mustChangePassword: true,
+          institutionId: values[6], departmentId: values[8], academicLevelId: values[9],
+          academicTitle: values[10], accountCode: null, mustChangePassword: true,
         }]);
       }
       return Promise.resolve([{ id: 'code-row-1', code: 'A1b2C3d4E5' }]);
     });
     prisma.$transaction.mockImplementation((callback: (transaction: any) => unknown) => callback(tx));
-    service = new InstitutionAccountsService(prisma as any);
+    prisma.institution.findUnique.mockResolvedValue({ name: 'Test Institution' });
+    const jobs = new Map<string, any>();
+    let nextJobId = 0;
+    const createJob = ({ data }: any) => {
+      const job = { id: `mail-job-${++nextJobId}`, ...data, status: data.status ?? 'pending', attemptCount: 0 };
+      jobs.set(job.id, job);
+      return Promise.resolve(job);
+    };
+    prisma.credentialEmailJob.create.mockImplementation(createJob);
+    tx.credentialEmailJob.create.mockImplementation(createJob);
+    tx.credentialEmailJob.updateMany.mockResolvedValue({ count: 0 });
+    prisma.credentialEmailJob.findFirst.mockImplementation(({ where }: any) => {
+      const matching = [...jobs.values()].filter((job) => job.accountId === where.accountId);
+      return Promise.resolve(matching[matching.length - 1]);
+    });
+    tx.credentialEmailJob.findFirst.mockImplementation(({ where }: any) => prisma.credentialEmailJob.findFirst({ where }));
+    prisma.credentialEmailJob.findUnique.mockImplementation(({ where }: any) => Promise.resolve(jobs.get(where.id)));
+    prisma.credentialEmailJob.update.mockImplementation(({ where, data }: any) => {
+      const job = jobs.get(where.id);
+      for (const [key, value] of Object.entries(data)) job[key] = typeof value === 'object' && value !== null && 'increment' in value ? job[key] + (value as any).increment : value;
+      return Promise.resolve(job);
+    });
+    email.sendAccountCredentialsEmail.mockResolvedValue(undefined);
+    service = new InstitutionAccountsService(prisma as any, email as any);
   });
 
   it('creates faculty and student accounts with fixed roles, scoped institution, generated code, audit, and forced password change', async () => {
@@ -100,7 +131,7 @@ describe('InstitutionAccountsService', () => {
       requiresConfirmation: false,
       user: {
         name: facultyDto.name,
-        username: facultyDto.name,
+        username: facultyDto.username,
         role: Role.FACULTY,
         academicTitle: 'أستاذ دكتور',
         publicId: 'A1b2C3d4E5',
@@ -117,13 +148,13 @@ describe('InstitutionAccountsService', () => {
     expect(userInsertCalls).toHaveLength(2);
     expect(userInsertCalls[0][5]).toBe(Role.FACULTY);
     expect(userInsertCalls[0][7]).toBe(actor.institutionId);
-    expect(userInsertCalls[0][10]).toBe(facultyDto.academicTitle);
+    expect(userInsertCalls[0][11]).toBe(facultyDto.academicTitle);
     expect(await bcrypt.compare(validPassword, userInsertCalls[0][4])).toBe(true);
     expect(userInsertCalls[0][4]).not.toBe(validPassword);
     expect(userInsertCalls[1][5]).toBe(Role.STUDENT);
     expect(userInsertCalls[1][7]).toBe(actor.institutionId);
-    expect(userInsertCalls[1][8]).toBe(studentDto.departmentId);
-    expect(userInsertCalls[1][9]).toBe(studentDto.academicLevelId);
+    expect(userInsertCalls[1][9]).toBe(studentDto.departmentId);
+    expect(userInsertCalls[1][10]).toBe(studentDto.academicLevelId);
     expect(tx.user.create).not.toHaveBeenCalled();
     expect(tx.accountAuditLog.create).toHaveBeenCalledTimes(2);
     expect(tx.accountAuditLog.create.mock.calls[0][0].data).toMatchObject({
@@ -132,6 +163,69 @@ describe('InstitutionAccountsService', () => {
       action: 'ACCOUNT_CREATED_FACULTY',
     });
     expect(JSON.stringify({ faculty, student, audit: tx.accountAuditLog.create.mock.calls })).not.toContain(validPassword);
+  });
+
+  it('retries credential email delivery, marks sent, and never returns the raw password', async () => {
+    email.sendAccountCredentialsEmail.mockRejectedValueOnce(new Error('smtp unavailable')).mockResolvedValueOnce(undefined);
+    const result = await withTenant(actor, () => service.createFacultyAccount(facultyDto, actor));
+    expect(result).toMatchObject({ emailDelivery: 'sent' });
+    expect(email.sendAccountCredentialsEmail).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(result)).not.toContain(validPassword);
+  });
+
+  it('creates the account with failed email status when encryption key is unavailable', async () => {
+    const oldKey = process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY;
+    delete process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY;
+    try {
+      const result = await withTenant(actor, () => service.createFacultyAccount(facultyDto, actor));
+      expect(result).toMatchObject({ requiresConfirmation: false, emailDelivery: 'failed' });
+      expect(email.sendAccountCredentialsEmail).not.toHaveBeenCalled();
+      expect(JSON.stringify(result)).not.toContain(validPassword);
+    } finally {
+      if (oldKey === undefined) delete process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY;
+      else process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY = oldKey;
+    }
+  });
+
+  it('reports malformed and oversized CSV without processing any row', async () => {
+    await expect(withTenant(actor, () => service.importAccountsCsv(
+      'name,email,academicTitle,username,password\n"broken,broken@example.test,Title,user,StrongPassword123!',
+      'faculty', false, actor,
+    ))).rejects.toThrow(BadRequestException);
+    await expect(withTenant(actor, () => service.importAccountsCsv('x'.repeat(1_048_577), 'students', false, actor)))
+      .rejects.toThrow(BadRequestException);
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('requires explicit confirmation for duplicate names during CSV import', async () => {
+    const header = 'name,email,academicTitle,username,password';
+    const row = (email: string, username: string) => `Same Name,${email},Lecturer,${username},${validPassword}`;
+    const result = await withTenant(actor, () => service.importAccountsCsv(
+      `${header}\n${row('one@example.test', 'same-one')}\n${row('two@example.test', 'same-two')}`,
+      'faculty', false, actor,
+    ));
+    expect(result.createdRows).toBe(1);
+    expect(result.rows[1]).toMatchObject({ status: 'error', row: 3 });
+    expect(JSON.stringify(result)).not.toContain(validPassword);
+  });
+
+  it('returns a row error for invalid CSV content and rejects non-admin bulk import/resend', async () => {
+    const csv = 'name,email,academicTitle,username,password\nInvalid User,not-an-email,Lecturer,invalid-user,StrongPassword123!';
+    const report = await withTenant(actor, () => service.importAccountsCsv(csv, 'faculty', false, actor));
+    expect(report).toMatchObject({ totalRows: 1, createdRows: 0, rows: [{ row: 2, status: 'error' }] });
+    const facultyActor = { ...actor, role: Role.FACULTY };
+    await expect(service.importAccountsCsv(csv, 'faculty', false, facultyActor)).rejects.toThrow(ForbiddenException);
+    await expect(service.resendCredentials('account-1', validPassword, facultyActor)).rejects.toThrow(ForbiddenException);
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('enforces the five resend limit per account', async () => {
+    prisma.user.findFirst.mockResolvedValue({ id: 'account-resend', name: 'Test User', username: 'test-user', email: 'resend@example.test', accountCode: 'A1b2C3d4E5', tokenVersion: 0 });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await withTenant(actor, () => service.resendCredentials('account-resend', validPassword, actor));
+    }
+    await expect(withTenant(actor, () => service.resendCredentials('account-resend', validPassword, actor)))
+      .rejects.toThrow(BadRequestException);
   });
 
   it('returns matching names and requires explicit confirmation before creating a duplicate name', async () => {

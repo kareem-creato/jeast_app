@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Put, Patch, Delete, Param, Query, Body, UseGuards, Req, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Controller, Get, Post, Put, Patch, Delete, Param, Query, Body, UseGuards, Req, UsePipes, ValidationPipe, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { InstitutionAdminService } from './institution-admin.service';
 import {
@@ -18,6 +19,7 @@ import { Role, JoinRequestStatus, UserStatus } from '@prisma/client';
 import { TenantScopeGuard } from '../../core/tenancy/tenant-scope.guard';
 import { InstitutionAccountsService } from './institution-accounts.service';
 import { CreateFacultyAccountDto, CreateStudentAccountDto } from './dto/create-institution-account.dto';
+import { ResendCredentialsDto } from './dto/resend-credentials.dto';
 
 @ApiTags('Institution Administration & Governance')
 @Controller('institution-admin')
@@ -54,6 +56,43 @@ export class InstitutionAdminController {
   @Get('accounts/:id')
   async getManagedAccount(@Param('id') id: string, @Req() req: any) {
     return this.institutionAccountsService.getManagedAccount(id, req.user);
+  }
+
+  @ApiOperation({ summary: 'إعادة تعيين كلمة المرور وإرسال بيانات الدخول لحساب تابع للمؤسسة' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @Roles(Role.ADMIN)
+  @Post('accounts/:id/resend-credentials')
+  async resendCredentials(@Param('id') id: string, @Body() dto: ResendCredentialsDto, @Req() req: any) {
+    return this.institutionAccountsService.resendCredentials(id, dto.password, req.user);
+  }
+
+  @ApiOperation({ summary: 'عرض حالات إرسال بيانات الدخول التابعة للمؤسسة' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  @Get('account-email-deliveries')
+  async getCredentialDeliveryStatuses(@Req() req: any) {
+    return this.institutionAccountsService.getCredentialDeliveryStatuses(req.user);
+  }
+
+  @ApiOperation({ summary: 'استيراد طلاب أو أعضاء هيئة تدريس من CSV' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  @Post('accounts/import/:kind')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 1_048_576, files: 1 } }))
+  async importAccountsCsv(
+    @Param('kind') kind: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Query('confirmDuplicateNames') confirmDuplicateNames: string,
+    @Req() req: any,
+  ) {
+    if (!['students', 'faculty'].includes(kind)) throw new BadRequestException('نوع الاستيراد يجب أن يكون students أو faculty');
+    if (!file) throw new BadRequestException('ملف CSV مطلوب');
+    if (file.mimetype !== 'text/csv' && !file.originalname.toLowerCase().endsWith('.csv')) throw new BadRequestException('يجب رفع ملف CSV');
+    return this.institutionAccountsService.importAccountsCsv(file.buffer.toString('utf8'), kind as 'students' | 'faculty', confirmDuplicateNames === 'true', req.user);
   }
 
   @ApiOperation({ summary: 'عرض جميع أعضاء هيئة التدريس المعتمدين والمكلفين في المؤسسة' })

@@ -4,9 +4,11 @@ import { InstitutionAdminService } from './institution-admin.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { TenantScopeGuard } from '../../core/tenancy/tenant-scope.guard';
 import { InstitutionAccountsService } from './institution-accounts.service';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
   controllers: [InstitutionAdminController],
+  imports: [AuthModule],
   providers: [InstitutionAdminService, InstitutionAccountsService, TenantScopeGuard, PrismaService],
   exports: [InstitutionAdminService],
 })

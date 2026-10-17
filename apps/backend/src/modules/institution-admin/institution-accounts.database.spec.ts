@@ -19,13 +19,17 @@ const databaseDescribe = databaseUrl ? describe : describe.skip;
 
 databaseDescribe('institution account creation PostgreSQL integration', () => {
   let prisma: PrismaClient;
+  const oldEncryptionKey = process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY;
 
   beforeAll(() => {
+    process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY = 'f'.repeat(64);
     prisma = new PrismaClient({ datasources: { db: { url: databaseUrl! } } });
   });
 
   afterAll(async () => {
     if (prisma) await prisma.$disconnect();
+    if (oldEncryptionKey === undefined) delete process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY;
+    else process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY = oldEncryptionKey;
   });
 
   it('creates faculty and student plus codes and audit rows atomically, then rolls all fixtures back', async () => {
@@ -134,13 +138,14 @@ databaseDescribe('institution account creation PostgreSQL integration', () => {
     }
 
     expect(ids).toBeDefined();
-    const [userCount, codeCount, auditCount, institutionCount] = await Promise.all([
+    const [userCount, codeCount, auditCount, institutionCount, emailJobCount] = await Promise.all([
       prisma.user.count({ where: { email: { in: emails } } }),
       prisma.accountCode.count({ where: { accountId: { in: [ids!.facultyId, ids!.studentId, ids!.duplicateStudentId] } } }),
       prisma.accountAuditLog.count({ where: { institutionId: ids!.institutionId } }),
       prisma.institution.count({ where: { id: ids!.institutionId } }),
+      prisma.credentialEmailJob.count({ where: { accountId: { in: [ids!.facultyId, ids!.studentId, ids!.duplicateStudentId] } } }),
     ]);
-    expect([userCount, codeCount, auditCount, institutionCount]).toEqual([0, 0, 0, 0]);
+    expect([userCount, codeCount, auditCount, institutionCount, emailJobCount]).toEqual([0, 0, 0, 0, 0]);
   });
 
 });

@@ -70,4 +70,33 @@ export class EmailService {
       throw new ServiceUnavailableException('تعذر إرسال رسالة التحقق؛ حاول مرة أخرى لاحقًا');
     }
   }
+
+  async sendAccountCredentialsEmail(input: {
+    to: string; name: string; username: string; password: string; code: string;
+    institution: string; loginUrl: string;
+  }): Promise<void> {
+    if (!this.transporter) throw new ServiceUnavailableException('خدمة البريد غير مهيأة');
+    const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[char]!);
+    const e = (value: string) => escape(value);
+    const html = `<div dir="rtl" style="font-family:Arial,sans-serif"><h2>بيانات الدخول إلى جسر</h2>
+      <p>مرحباً ${e(input.name)}، أنشأت مؤسسة ${e(input.institution)} حسابك.</p>
+      <p>اسم المستخدم: <strong>${e(input.username)}</strong></p>
+      <p>كلمة المرور المؤقتة: <strong>${e(input.password)}</strong></p>
+      <p>كود الدخول: <strong>${e(input.code)}</strong></p>
+      <p><a href="${e(input.loginUrl)}">رابط تسجيل الدخول</a></p>
+      <p>يجب تغيير كلمة المرور عند أول دخول.</p></div>`;
+    try {
+      await this.transporter.sendMail({
+        from: process.env.SMTP_FROM || 'Jeasr <no-reply@jeasr.edu>',
+        to: input.to,
+        subject: 'بيانات الدخول إلى منصة جسر',
+        html,
+      });
+    } catch {
+      this.logger.error('Credential email delivery failed.');
+      throw new ServiceUnavailableException('تعذر إرسال بيانات الدخول');
+    }
+  }
 }
