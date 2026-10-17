@@ -34,16 +34,13 @@ import {
 import { Role, UserStatus, JoinRequestStatus, Prisma } from '@prisma/client';
 import { ACCOUNT_CODE_REGEX } from './account-code';
 import { isStrongPassword } from './password-policy';
+import { getAuthLimits } from './auth-limits';
 
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   crypto.randomBytes(32).toString('hex'),
   12,
 );
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const ACCOUNT_FAILURE_LIMIT = 5;
-const IP_FAILURE_LIMIT = 20;
 const BCRYPT_ROUNDS = 12;
-const MIN_LOGIN_RESPONSE_MS = 500;
 const INVALID_CREDENTIALS = 'بيانات الدخول غير صحيحة';
 
 type LoginContext = { ip?: string; userAgent?: string };
@@ -303,7 +300,8 @@ export class AuthService {
   }
 
   private async equalizeLoginResponse(startedAt: number): Promise<void> {
-    const remaining = MIN_LOGIN_RESPONSE_MS - (Date.now() - startedAt);
+    const remaining =
+      getAuthLimits().minLoginResponseMs - (Date.now() - startedAt);
     if (remaining > 0)
       await new Promise((resolve) => setTimeout(resolve, remaining));
   }
@@ -328,7 +326,8 @@ export class AuthService {
         }
       }
 
-      const since = new Date(Date.now() - LOGIN_WINDOW_MS);
+      const limits = getAuthLimits();
+      const since = new Date(Date.now() - limits.loginWindowMs);
       const identityFailures = await tx.loginEvent.count({
         where: {
           identifierHash: event.identifierHash,
@@ -348,8 +347,11 @@ export class AuthService {
           })
         : 0;
       const locked =
-        identityFailures >= ACCOUNT_FAILURE_LIMIT ||
-        ipFailures >= IP_FAILURE_LIMIT;
+        identityFailures >=
+          (event.mode === 'password_change'
+            ? limits.changePasswordFailureLimit
+            : limits.accountFailureLimit) ||
+        ipFailures >= limits.ipFailureLimit;
       const row = await tx.loginEvent.create({
         data: {
           accountCode: event.attemptedCode,
@@ -384,7 +386,8 @@ export class AuthService {
       if (typeof tx.$queryRaw === 'function') {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text AS lock_acquired`;
       }
-      const since = new Date(Date.now() - LOGIN_WINDOW_MS);
+      const limits = getAuthLimits();
+      const since = new Date(Date.now() - limits.loginWindowMs);
       const failures = await tx.loginEvent.count({
         where: {
           identifierHash: subjectHash,
@@ -393,7 +396,7 @@ export class AuthService {
           createdAt: { gte: since },
         },
       });
-      const locked = failures >= ACCOUNT_FAILURE_LIMIT;
+      const locked = failures >= getAuthLimits().accountFailureLimit;
       await tx.loginEvent.update({
         where: { id: eventId },
         data: {

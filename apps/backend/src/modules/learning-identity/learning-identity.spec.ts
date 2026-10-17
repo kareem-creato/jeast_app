@@ -62,6 +62,7 @@ describe('Feature 8 — Individual Learning Identity Comprehensive 30-Case Test 
     const result = await service.analyzeStudentLearningIdentity({}, stdUser);
     expect(result.studentId).toBe('std_alpha_101');
     expect(result.modelUsed).toBe('Gemini 3.3');
+    expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(result.metricsSummary.weightedGradeAveragePercentage).toBe(85);
     expect(result.metricsSummary.attendancePercentage).toBe(100);
   });

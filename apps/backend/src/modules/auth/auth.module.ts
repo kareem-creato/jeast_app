@@ -6,6 +6,7 @@ import { AuthController } from './auth.controller';
 import { EmailService } from './email.service';
 import { JwtStrategy } from './jwt.strategy';
 import { PrismaService } from '../../core/database/prisma.service';
+import { getAuthLimits } from './auth-limits';
 
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret || jwtSecret === 'super-secret-jwt-key-jeasr-2026') {
@@ -17,7 +18,7 @@ if (!jwtSecret || jwtSecret === 'super-secret-jwt-key-jeasr-2026') {
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.register({
       secret: jwtSecret,
-      signOptions: { expiresIn: '30m' },
+      signOptions: { expiresIn: getAuthLimits().jwtExpiresIn as any },
     }),
   ],
   controllers: [AuthController],

@@ -17,6 +17,9 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
+    "migrate:account-codes:dry-run": "node -r ts-node/register scripts/migrate-account-codes.ts --dry-run",
+    "migrate:account-codes": "node -r ts-node/register scripts/migrate-account-codes.ts",
+    "maintenance:prune-login-events": "node -r ts-node/register scripts/prune-login-events.ts",
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
