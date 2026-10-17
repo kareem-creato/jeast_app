@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient, Role } from '@prisma/client';
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { InstitutionAccountsService } from './institution-accounts.service';
+import { pruneCredentialEmailJobs } from './credential-email-retention';
 
 jest.setTimeout(30_000);
 
@@ -25,6 +26,22 @@ databaseDescribe('institution credential queue PostgreSQL integration', () => {
     if (prisma) await prisma.$disconnect();
     if (oldEncryptionKey === undefined) delete process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY;
     else process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY = oldEncryptionKey;
+  });
+
+  it('serializes two real PostgreSQL transactions on the same advisory lock without writing rows', async () => {
+    const lockKey = `credential-resend-lock-test:${randomUUID()}`;
+    const first = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0)) IS NULL AS locked`;
+      await tx.$queryRaw`SELECT pg_sleep(0.25) IS NULL AS slept`;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const startedAt = Date.now();
+    const second = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0)) IS NULL AS locked`;
+      await tx.$queryRaw`SELECT pg_sleep(0.25) IS NULL AS slept`;
+    });
+    await Promise.all([first, second]);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(400);
   });
 
   it('keeps account creation when SMTP fails, retries, isolates status, and invalidates sessions on resend', async () => {
@@ -65,7 +82,9 @@ databaseDescribe('institution credential queue PostgreSQL integration', () => {
       const job = await tx.credentialEmailJob.findFirstOrThrow({ where: { accountId: user.id } });
       expect(job.status).toBe('failed');
       expect(job.attemptCount).toBe(3);
-      expect(job.encryptedSecret).not.toContain(rawPassword);
+      expect(job.encryptedSecret).toBe('');
+      expect(job.iv).toBe('');
+      expect(job.authTag).toBe('');
       expect(user.passwordHash).not.toContain(rawPassword);
 
       const beforeVersion = user.tokenVersion;
@@ -81,6 +100,16 @@ databaseDescribe('institution credential queue PostgreSQL integration', () => {
       expect(changed.mustChangePassword).toBe(true);
       expect(changed.tokenVersion).toBe(beforeVersion + 1);
       expect((await tx.credentialEmailJob.findFirstOrThrow({ where: { accountId: user.id }, orderBy: { createdAt: 'desc' } })).encryptedSecret).toBe('');
+
+      const staleJob = await tx.credentialEmailJob.create({ data: {
+        accountId: user.id, institutionId: institution.id, recipient: `faculty-${token}@example.test`, status: 'pending',
+        encryptedSecret: 'ciphertext-test-only', iv: '00112233445566778899aabb', authTag: 'test-tag',
+      } });
+      await tx.credentialEmailJob.update({ where: { id: staleJob.id }, data: { updatedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000) } });
+      const cleanup = await pruneCredentialEmailJobs(tx as any, new Date(), 30);
+      const expiredJob = await tx.credentialEmailJob.findUniqueOrThrow({ where: { id: staleJob.id } });
+      expect(cleanup.expiredPendingCount).toBe(1);
+      expect(expiredJob).toMatchObject({ status: 'failed', encryptedSecret: '', iv: '', authTag: '', lastError: 'delivery_expired' });
 
       await expect(TenantContextService.runWithTenant({ institutionId: otherInstitution.id, userId: otherAdminId }, () =>
         service.resendCredentials(user.id, 'ThirdStrongPassword123!', { userId: otherAdminId, institutionId: otherInstitution.id, role: Role.ADMIN }),

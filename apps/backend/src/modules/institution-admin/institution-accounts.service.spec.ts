@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException, ValidationPipe } from '@nestjs/common';
 import { Role, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { CreateFacultyAccountDto, CreateStudentAccountDto } from './dto/create-institution-account.dto';
 import { InstitutionAccountsService } from './institution-accounts.service';
@@ -173,6 +174,17 @@ describe('InstitutionAccountsService', () => {
     expect(JSON.stringify(result)).not.toContain(validPassword);
   });
 
+  it('clears the encrypted credential payload after the third failed delivery attempt', async () => {
+    email.sendAccountCredentialsEmail.mockRejectedValue(new Error('mock smtp unavailable'));
+    const result = await withTenant(actor, () => service.createFacultyAccount(facultyDto, actor));
+    const job = await prisma.credentialEmailJob.findFirst.mock.results[0]?.value;
+
+    expect(result.emailDelivery).toBe('failed');
+    expect(email.sendAccountCredentialsEmail).toHaveBeenCalledTimes(3);
+    expect(job).toMatchObject({ status: 'failed', attemptCount: 3, encryptedSecret: '', iv: '', authTag: '' });
+    expect(JSON.stringify(job)).not.toContain(validPassword);
+  });
+
   it('creates the account with failed email status when encryption key is unavailable', async () => {
     const oldKey = process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY;
     delete process.env.CREDENTIAL_EMAIL_ENCRYPTION_KEY;
@@ -226,6 +238,40 @@ describe('InstitutionAccountsService', () => {
     }
     await expect(withTenant(actor, () => service.resendCredentials('account-resend', validPassword, actor)))
       .rejects.toThrow(BadRequestException);
+  });
+
+  it('serializes concurrent resend limit checks under the same account advisory lock', async () => {
+    prisma.user.findFirst.mockResolvedValue({ id: 'account-parallel', name: 'Test User', username: 'test-user', email: 'parallel@example.test', accountCode: 'A1b2C3d4E5', tokenVersion: 0 });
+    jest.spyOn(service as any, 'hashPassword').mockResolvedValue('bcrypt-test-hash');
+    const contexts = new AsyncLocalStorage<Array<() => void>>();
+    const lockTails = new Map<string, Promise<void>>();
+    const originalQuery = tx.$queryRaw.getMockImplementation()!;
+    tx.$queryRaw.mockImplementation(async (strings: TemplateStringsArray, ...values: any[]) => {
+      if (strings.join('?').includes('pg_advisory_xact_lock')) {
+        const lockKey = String(values[0]);
+        const previous = lockTails.get(lockKey) ?? Promise.resolve();
+        let unlock!: () => void;
+        const gate = new Promise<void>((resolve) => { unlock = resolve; });
+        lockTails.set(lockKey, previous.then(() => gate));
+        await previous;
+        contexts.getStore()?.push(unlock);
+        return [{ locked: true }];
+      }
+      return originalQuery(strings, ...values);
+    });
+    prisma.$transaction.mockImplementation((callback: (transaction: any) => Promise<unknown>) =>
+      contexts.run([], async () => {
+        try { return await callback(tx); }
+        finally { for (const unlock of contexts.getStore()!.reverse()) unlock(); }
+      }),
+    );
+
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () =>
+      withTenant(actor, () => service.resendCredentials('account-parallel', validPassword, actor)),
+    ));
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(5);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(3);
+    expect(tx.$queryRaw.mock.calls.filter(([strings]) => strings.join('?').includes('pg_advisory_xact_lock'))).toHaveLength(8);
   });
 
   it('returns matching names and requires explicit confirmation before creating a duplicate name', async () => {

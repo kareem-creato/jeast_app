@@ -315,9 +315,20 @@ export class InstitutionAccountsService {
   }
 
   private async deliverCredentialJob(jobId: string, user: { id: string; name: string; email: string; username?: string | null }, institution: string, code: string) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (;;) {
       const job = await this.prisma.credentialEmailJob.findUnique({ where: { id: jobId } });
-      if (!job || job.status === 'sent' || !job.encryptedSecret) return;
+      if (!job || job.status === 'sent') return;
+      if (!job.encryptedSecret) {
+        if (job.status !== 'failed') {
+          await this.prisma.credentialEmailJob.update({ where: { id: jobId }, data: { status: 'failed', encryptedSecret: '', iv: '', authTag: '', lastError: 'delivery_failed' } });
+        }
+        return;
+      }
+      if (job.attemptCount >= 3) {
+        await this.prisma.credentialEmailJob.update({ where: { id: jobId }, data: { status: 'failed', encryptedSecret: '', iv: '', authTag: '', lastError: 'delivery_failed' } });
+        return;
+      }
+      const exhausted = job.attemptCount + 1 >= 3;
       await this.prisma.credentialEmailJob.update({ where: { id: jobId }, data: { attemptCount: { increment: 1 }, status: 'pending' } });
       try {
         const password = this.decryptSecret(job);
@@ -328,7 +339,11 @@ export class InstitutionAccountsService {
         await this.prisma.credentialEmailJob.update({ where: { id: jobId }, data: { status: 'sent', encryptedSecret: '', iv: '', authTag: '', lastError: null } });
         return;
       } catch {
-        await this.prisma.credentialEmailJob.update({ where: { id: jobId }, data: { status: attempt === 2 ? 'failed' : 'pending', lastError: 'delivery_failed' } });
+        await this.prisma.credentialEmailJob.update({ where: { id: jobId }, data: {
+          status: exhausted ? 'failed' : 'pending', lastError: 'delivery_failed',
+          ...(exhausted ? { encryptedSecret: '', iv: '', authTag: '' } : {}),
+        } });
+        if (exhausted) return;
       }
     }
   }
