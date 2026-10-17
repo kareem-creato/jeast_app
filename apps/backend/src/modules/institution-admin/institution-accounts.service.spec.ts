@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException, ValidationPipe } from '@nestjs/common';
 import { Role, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
@@ -136,10 +136,17 @@ describe('InstitutionAccountsService', () => {
 
   it('returns matching names and requires explicit confirmation before creating a duplicate name', async () => {
     const duplicate = { id: 'existing-1', name: facultyDto.name, email: 'previous@example.test', role: Role.FACULTY };
-    tx.user.findMany.mockResolvedValue([duplicate]);
+    tx.user.findMany.mockImplementation(({ where }: any) =>
+      Promise.resolve(where.name ? [duplicate] : []),
+    );
 
     const warning = await withTenant(actor, () => service.createFacultyAccount(facultyDto, actor));
-    expect(warning).toEqual({ requiresConfirmation: true, duplicateAccounts: [duplicate] });
+    expect(warning).toEqual({
+      requiresConfirmation: true,
+      duplicateAccounts: [duplicate],
+      duplicateEmailAccounts: [],
+      requiresEmailConfirmation: false,
+    });
     expect(tx.user.create).not.toHaveBeenCalled();
 
     const created = await withTenant(actor, () =>
@@ -159,12 +166,28 @@ describe('InstitutionAccountsService', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('rejects reused email while global email uniqueness remains in force', async () => {
-    tx.user.findFirst.mockResolvedValue({ id: 'existing-user' });
-    await expect(withTenant(actor, () => service.createFacultyAccount(facultyDto, actor))).rejects.toThrow(
-      ConflictException,
+  it('warns about a repeated personal email and allows creation after explicit confirmation', async () => {
+    const matchingAccount = {
+      id: 'existing-user', name: 'طالب سابق', email: facultyDto.email, role: Role.STUDENT,
+    };
+    tx.user.findMany.mockImplementation(({ where }: any) =>
+      Promise.resolve(where.email ? [matchingAccount] : []),
     );
-    expect(tx.user.create).not.toHaveBeenCalled();
+    const warning = await withTenant(actor, () =>
+      service.createFacultyAccount(facultyDto, actor),
+    );
+    expect(warning).toMatchObject({
+      requiresConfirmation: true,
+      requiresEmailConfirmation: true,
+      duplicateEmailAccounts: [matchingAccount],
+    });
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+
+    const created = await withTenant(actor, () =>
+      service.createFacultyAccount({ ...facultyDto, confirmDuplicateEmail: true }, actor),
+    );
+    expect(created.requiresConfirmation).toBe(false);
+    expect(created.user.email).toBe(facultyDto.email.toLowerCase());
   });
 
   it('rejects non-admin callers and a tenant context that differs from the verified actor', async () => {

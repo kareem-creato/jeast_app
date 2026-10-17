@@ -194,7 +194,7 @@ model AcademicLevel {
 
 model User {
   id                           String     @id @default(uuid())
-  email                        String     @unique
+  email                        String
   accountCode                  String?    @unique
   institutionalEmail           String?    @unique
   institutionalEmailPending    String?

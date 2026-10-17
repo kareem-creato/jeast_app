@@ -209,7 +209,7 @@ export class AuthService {
       account = (await this.prisma.user.findFirst({
         where: {
           institutionId: institution.id,
-          email: normalizedIdentifier,
+          email: { equals: normalizedIdentifier, mode: 'insensitive' },
           role: Role.ADMIN,
         },
         select: {
@@ -507,10 +507,13 @@ export class AuthService {
     }
 
     const normalizedAdminEmail = dto.adminEmail.trim().toLowerCase();
-    const existingUser = await this.prisma.user.findUnique({
-      where: { email: normalizedAdminEmail },
+    const existingAdmin = await this.prisma.user.findFirst({
+      where: {
+        email: { equals: normalizedAdminEmail, mode: 'insensitive' },
+        role: Role.ADMIN,
+      },
     });
-    if (existingUser) {
+    if (existingAdmin) {
       throw new ConflictException(
         'البريد الإلكتروني لمسؤول المؤسسة مسجل بالفعل في النظام',
       );
@@ -518,29 +521,48 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(dto.adminPassword, 10);
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      const institution = await tx.institution.create({
-        data: {
-          name: dto.institutionName,
-          slug: dto.institutionSlug,
-          code: dto.institutionCode,
-        },
-      });
+    let result: any;
+    try {
+      result = await this.prisma.$transaction(async (tx) => {
+        const institution = await tx.institution.create({
+          data: {
+            name: dto.institutionName,
+            slug: dto.institutionSlug,
+            code: dto.institutionCode,
+          },
+        });
 
-      const adminUser = await tx.user.create({
-        data: {
-          name: dto.adminName,
-          email: normalizedAdminEmail,
-          passwordHash,
-          role: Role.ADMIN,
-          status: UserStatus.ACTIVE,
-          emailVerified: false,
-          institutionId: institution.id,
-        },
-      });
+        const adminUser = await tx.user.create({
+          data: {
+            name: dto.adminName,
+            email: normalizedAdminEmail,
+            passwordHash,
+            role: Role.ADMIN,
+            status: UserStatus.ACTIVE,
+            emailVerified: false,
+            institutionId: institution.id,
+          },
+        });
 
-      return { institution, adminUser };
-    });
+        return { institution, adminUser };
+      });
+    } catch (error: any) {
+      if (error?.code === 'P2002') {
+        const concurrentAdmin = await this.prisma.user.findFirst({
+          where: {
+            email: { equals: normalizedAdminEmail, mode: 'insensitive' },
+            role: Role.ADMIN,
+          },
+          select: { id: true },
+        });
+        if (concurrentAdmin) {
+          throw new ConflictException(
+            'البريد الإلكتروني لمسؤول المؤسسة مسجل بالفعل في النظام',
+          );
+        }
+      }
+      throw error;
+    }
 
     const payload = {
       sub: result.adminUser.id,
@@ -585,14 +607,6 @@ export class AuthService {
       );
     }
 
-    const existingUser = await this.prisma.user.findFirst({
-      where: { email: dto.email.trim().toLowerCase() },
-    });
-
-    if (existingUser) {
-      throw new ConflictException('البريد الإلكتروني مسجل بالفعل على المنظومة');
-    }
-
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
     let facultyUser;
@@ -616,7 +630,7 @@ export class AuthService {
           error.code === 'P2002')
       ) {
         throw new ConflictException(
-          'البريد الإلكتروني مسجل بالفعل على المنظومة',
+          'تعذر إنشاء الحساب بسبب تعارض داخلي؛ أعد المحاولة',
         );
       }
       throw error;
@@ -677,16 +691,6 @@ export class AuthService {
     ) {
       throw new BadRequestException(
         'السنة الدراسية / المستوى الأكاديمي المختار غير تابع للقسم المباشر المحدد',
-      );
-    }
-
-    const existingUser = await this.prisma.user.findUnique({
-      where: { email: dto.email.trim().toLowerCase() },
-    });
-
-    if (existingUser) {
-      throw new ConflictException(
-        'البريد الإلكتروني للطالب مسجل بالفعل لهذه المؤسسة',
       );
     }
 
@@ -760,14 +764,6 @@ export class AuthService {
     }
 
     const normalizedEmail = dto.email.trim().toLowerCase();
-    const existingUser = await this.prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-
-    if (existingUser) {
-      throw new ConflictException('البريد الإلكتروني مسجل بالفعل لهذه المؤسسة');
-    }
-
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const role = dto.role || Role.STUDENT;
 
@@ -910,7 +906,8 @@ export class AuthService {
         'استخدم بريدًا جامعيًا مختلفًا عن البريد الشخصي',
       );
     const collision = await this.prisma.user.findFirst({
-      where: { OR: [{ email }, { institutionalEmail: email }] },
+      where: { institutionalEmail: { equals: email, mode: 'insensitive' } },
+      select: { id: true },
     });
     if (collision && collision.id !== user.id)
       throw new ConflictException('هذا البريد مرتبط بحساب آخر');
@@ -987,24 +984,12 @@ export class AuthService {
     if (user.role !== Role.ADMIN)
       throw new BadRequestException('ربط بريد المؤسسة متاح لمسؤول المؤسسة فقط');
     const email = dto.email.trim().toLowerCase();
-    if (email === user.email.toLowerCase())
-      throw new BadRequestException(
-        'استخدم بريد المؤسسة، وليس البريد الشخصي للمسؤول',
-      );
-    const [existing, userEmailCollision] = await Promise.all([
-      this.prisma.institution.findFirst({
-        where: { organizationEmail: email },
-      }),
-      this.prisma.user.findFirst({
-        where: { OR: [{ email }, { institutionalEmail: email }] },
-      }),
-    ]);
+    const existing = await this.prisma.institution.findFirst({
+      where: { organizationEmail: { equals: email, mode: 'insensitive' } },
+      select: { id: true },
+    });
     if (existing && existing.id !== user.institutionId)
       throw new ConflictException('هذا البريد مرتبط بمؤسسة أخرى');
-    if (userEmailCollision)
-      throw new ConflictException(
-        'هذا البريد مستخدم بالفعل لحساب شخصي أو جامعي',
-      );
     const otp = crypto.randomInt(100000, 999999).toString();
     await this.prisma.institution.update({
       where: { id: user.institutionId },

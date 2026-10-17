@@ -41,10 +41,14 @@ type CreateAccountResult =
   | {
       requiresConfirmation: true;
       duplicateAccounts: Array<{ id: string; name: string; email: string; role: Role }>;
+      duplicateEmailAccounts: Array<{ id: string; name: string; email: string; role: Role }>;
+      requiresEmailConfirmation: boolean;
     }
   | {
       requiresConfirmation: false;
       duplicateAccounts: Array<{ id: string; name: string; email: string; role: Role }>;
+      duplicateEmailAccounts: Array<{ id: string; name: string; email: string; role: Role }>;
+      requiresEmailConfirmation: false;
       user: {
         id: string;
         name: string;
@@ -80,6 +84,7 @@ export class InstitutionAccountsService {
           passwordHash,
           academicTitle: dto.academicTitle,
           confirmDuplicate: dto.confirmDuplicate,
+          confirmDuplicateEmail: dto.confirmDuplicateEmail,
           role: Role.FACULTY,
         },
         scope,
@@ -103,6 +108,7 @@ export class InstitutionAccountsService {
           departmentId: dto.departmentId,
           academicLevelId: dto.academicLevelId,
           confirmDuplicate: dto.confirmDuplicate,
+          confirmDuplicateEmail: dto.confirmDuplicateEmail,
           role: Role.STUDENT,
         },
         scope,
@@ -130,6 +136,7 @@ export class InstitutionAccountsService {
         passwordHash,
         academicTitle: dto.academicTitle,
         confirmDuplicate: dto.confirmDuplicate,
+        confirmDuplicateEmail: dto.confirmDuplicateEmail,
         role: Role.FACULTY,
       },
       scope,
@@ -152,6 +159,7 @@ export class InstitutionAccountsService {
         departmentId: dto.departmentId,
         academicLevelId: dto.academicLevelId,
         confirmDuplicate: dto.confirmDuplicate,
+        confirmDuplicateEmail: dto.confirmDuplicateEmail,
         role: Role.STUDENT,
       },
       scope,
@@ -226,6 +234,7 @@ export class InstitutionAccountsService {
       departmentId?: string;
       academicLevelId?: string;
       confirmDuplicate?: boolean;
+      confirmDuplicateEmail?: boolean;
     },
     scope: { institutionId: string; actorId: string },
   ): Promise<CreateAccountResult> {
@@ -239,18 +248,26 @@ export class InstitutionAccountsService {
       take: 10,
     });
 
-    if (duplicateAccounts.length > 0 && !input.confirmDuplicate) {
-      return { requiresConfirmation: true, duplicateAccounts };
-    }
-
-    const duplicateEmail = await tx.user.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
-      select: { id: true },
+    const duplicateEmailAccounts = await tx.user.findMany({
+      where: this.scopedWhere(scope.institutionId, {
+        email: { equals: email, mode: 'insensitive' as const },
+      }),
+      select: { id: true, name: true, email: true, role: true },
+      take: 10,
     });
-    if (duplicateEmail) {
-      throw new ConflictException(
-        'هذا البريد مستخدم بالفعل. السماح بتكرار البريد الشخصي مؤجل إلى المرحلة 3ب.',
-      );
+
+    const requiresEmailConfirmation =
+      duplicateEmailAccounts.length > 0 && !input.confirmDuplicateEmail;
+    if (
+      (duplicateAccounts.length > 0 && !input.confirmDuplicate) ||
+      requiresEmailConfirmation
+    ) {
+      return {
+        requiresConfirmation: true,
+        duplicateAccounts,
+        duplicateEmailAccounts,
+        requiresEmailConfirmation,
+      };
     }
 
     if (input.role === Role.STUDENT) {
@@ -331,6 +348,8 @@ export class InstitutionAccountsService {
     return {
       requiresConfirmation: false,
       duplicateAccounts,
+      duplicateEmailAccounts,
+      requiresEmailConfirmation: false,
       user: {
         id: updatedUser.id,
         name: updatedUser.name,

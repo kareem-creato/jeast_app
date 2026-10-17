@@ -39,13 +39,26 @@ describe('AuthService account identities', () => {
       findUnique: jest.fn().mockResolvedValue(institution),
       findFirst: jest.fn(),
       update: jest.fn(),
+      create: jest.fn().mockImplementation(({ data }) =>
+        Promise.resolve({ ...institution, ...data, id: 'institution-created' }),
+      ),
     },
     user: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
+      create: jest.fn().mockImplementation(({ data }) =>
+        Promise.resolve({ ...user, ...data, id: 'admin-created' }),
+      ),
       update: jest.fn(),
       updateMany: jest.fn(),
     },
+    $transaction: jest.fn(async (callback: (tx: any) => unknown) =>
+      callback({
+        institution: prisma.institution,
+        user: prisma.user,
+        loginEvent: prisma.loginEvent,
+      }),
+    ),
     accountCode: { findFirst: jest.fn() },
     loginEvent: {
       count: jest.fn().mockResolvedValue(0),
@@ -58,6 +71,7 @@ describe('AuthService account identities', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     process.env.LOGIN_EVENT_HASH_SECRET = 'test-only-hash-key';
+    prisma.institution.findUnique.mockResolvedValue(institution);
     prisma.user.findFirst.mockResolvedValue(null);
     prisma.accountCode.findFirst.mockResolvedValue({
       accountType: 'student',
@@ -158,7 +172,7 @@ describe('AuthService account identities', () => {
     prisma.user.findFirst.mockResolvedValue(admin);
     const result = await auth.loginInstitutionAdmin({
       institutionSlug: institution.slug,
-      email: admin.email,
+      email: 'AdMiN@Example.com',
       password: 'correct-password',
     });
     expect(result.user.role).toBe(Role.ADMIN);
@@ -167,12 +181,33 @@ describe('AuthService account identities', () => {
       expect.objectContaining({
         where: {
           institutionId: institution.id,
-          email: admin.email,
+          email: { equals: admin.email, mode: 'insensitive' },
           role: Role.ADMIN,
         },
         select: expect.objectContaining({ emailVerified: true }),
       }),
     );
+  });
+
+  it('normalizes an institution administrator email to lowercase on account creation', async () => {
+    prisma.institution.findUnique.mockResolvedValue(null);
+    prisma.user.findFirst.mockResolvedValue(null);
+
+    await auth.registerInstitution({
+      institutionName: 'New Institution',
+      institutionSlug: 'new-institution',
+      institutionCode: 'NEW-1',
+      adminName: 'Admin User',
+      adminEmail: '  Admin.Mixed@Example.COM  ',
+      adminPassword: 'StrongPassword123!',
+    } as any);
+
+    expect(prisma.user.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        email: 'admin.mixed@example.com',
+        role: Role.ADMIN,
+      }),
+    });
   });
 
   it('does not allow the legacy registration route to create elevated roles', async () => {

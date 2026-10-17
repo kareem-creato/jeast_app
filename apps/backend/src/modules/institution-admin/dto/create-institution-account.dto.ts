@@ -41,6 +41,11 @@ export class CreateFacultyAccountDto {
   @IsOptional()
   @IsBoolean()
   confirmDuplicate?: boolean;
+
+  @ApiPropertyOptional({ default: false, description: 'تأكيد إنشاء الحساب رغم تكرار البريد الشخصي' })
+  @IsOptional()
+  @IsBoolean()
+  confirmDuplicateEmail?: boolean;
 }
 
 export class CreateStudentAccountDto {
@@ -79,4 +84,9 @@ export class CreateStudentAccountDto {
   @IsOptional()
   @IsBoolean()
   confirmDuplicate?: boolean;
+
+  @ApiPropertyOptional({ default: false, description: 'تأكيد إنشاء الحساب رغم تكرار البريد الشخصي' })
+  @IsOptional()
+  @IsBoolean()
+  confirmDuplicateEmail?: boolean;
 }

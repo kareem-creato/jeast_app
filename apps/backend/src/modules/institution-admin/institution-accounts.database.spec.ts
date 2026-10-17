@@ -29,8 +29,8 @@ databaseDescribe('institution account creation PostgreSQL integration', () => {
   it('creates faculty and student plus codes and audit rows atomically, then rolls all fixtures back', async () => {
     class RollbackFixture extends Error {}
     const token = randomUUID();
-    const emails = [`faculty-${token}@example.test`, `student-${token}@example.test`];
-    let ids: { institutionId: string; facultyId: string; studentId: string } | undefined;
+    const emails = [`faculty-${token}@example.test`, `student-${token}@example.test`, `student-${token}@example.test`];
+    let ids: { institutionId: string; facultyId: string; studentId: string; duplicateStudentId: string } | undefined;
     const service = new InstitutionAccountsService(prisma as any);
 
     let transactionError: unknown;
@@ -70,29 +70,57 @@ databaseDescribe('institution account creation PostgreSQL integration', () => {
             },
             actor,
           );
-          if (faculty.requiresConfirmation || student.requiresConfirmation) throw new Error('Unexpected duplicate warning.');
+          const duplicateStudent = await service.createStudentAccountInTransaction(
+            tx,
+            {
+              name: 'Integration Student Sharing Email', email: emails[2], password: 'IntegrationStrong123!',
+              departmentId: department.id, academicLevelId: academicLevel.id, confirmDuplicateEmail: true,
+            },
+            actor,
+          );
+          if (faculty.requiresConfirmation || student.requiresConfirmation || duplicateStudent.requiresConfirmation) {
+            throw new Error('Unexpected duplicate warning.');
+          }
+          expect(duplicateStudent.duplicateEmailAccounts).toHaveLength(1);
+
+          const sharedEmailAdminId = randomUUID();
+          await tx.$executeRaw`
+            INSERT INTO "users" (
+              "id", "name", "email", "passwordHash", "role", "status", "institutionId", "updatedAt"
+            ) VALUES (
+              ${sharedEmailAdminId}, 'Admin sharing personal email', ${emails[2]}, 'test-only-hash',
+              'ADMIN'::"Role", 'ACTIVE'::"UserStatus", ${institution.id}, CURRENT_TIMESTAMP
+            )
+          `;
 
           expect(faculty.user.role).toBe(Role.FACULTY);
           expect(faculty.user.academicTitle).toBe('أستاذ مساعد');
           expect(student.user.role).toBe(Role.STUDENT);
+          expect(duplicateStudent.user.role).toBe(Role.STUDENT);
           expect(faculty.user.publicId).not.toBe(student.user.publicId);
+          expect(student.user.publicId).not.toBe(duplicateStudent.user.publicId);
           expect(faculty.user.mustChangePassword).toBe(true);
           expect(student.user.mustChangePassword).toBe(true);
 
           const stored = await tx.user.findMany({
-            where: { id: { in: [faculty.user.id, student.user.id] } },
+            where: { id: { in: [faculty.user.id, student.user.id, duplicateStudent.user.id] } },
             select: { email: true, passwordHash: true, mustChangePassword: true, accountCode: true },
           });
-          expect(stored).toHaveLength(2);
+          expect(stored).toHaveLength(3);
           for (const user of stored) {
             expect(await bcrypt.compare('IntegrationStrong123!', user.passwordHash)).toBe(true);
             expect(user.mustChangePassword).toBe(true);
             expect(user.accountCode).toMatch(/^[A-Za-z0-9]{10}$/);
           }
-          expect(await tx.accountCode.count({ where: { institutionId: institution.id } })).toBe(2);
-          expect(await tx.accountAuditLog.count({ where: { institutionId: institution.id } })).toBe(2);
+          expect(await tx.accountCode.count({ where: { institutionId: institution.id } })).toBe(3);
+          expect(await tx.accountAuditLog.count({ where: { institutionId: institution.id } })).toBe(3);
 
-          ids = { institutionId: institution.id, facultyId: faculty.user.id, studentId: student.user.id };
+          ids = {
+            institutionId: institution.id,
+            facultyId: faculty.user.id,
+            studentId: student.user.id,
+            duplicateStudentId: duplicateStudent.user.id,
+          };
           throw new RollbackFixture();
         };
         await TenantContextService.runWithTenant({ institutionId: institution.id, userId: actor.userId }, run);
@@ -106,7 +134,7 @@ databaseDescribe('institution account creation PostgreSQL integration', () => {
     expect(ids).toBeDefined();
     const [userCount, codeCount, auditCount, institutionCount] = await Promise.all([
       prisma.user.count({ where: { email: { in: emails } } }),
-      prisma.accountCode.count({ where: { accountId: { in: [ids!.facultyId, ids!.studentId] } } }),
+      prisma.accountCode.count({ where: { accountId: { in: [ids!.facultyId, ids!.studentId, ids!.duplicateStudentId] } } }),
       prisma.accountAuditLog.count({ where: { institutionId: ids!.institutionId } }),
       prisma.institution.count({ where: { id: ids!.institutionId } }),
     ]);
