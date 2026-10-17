@@ -1,9 +1,34 @@
-import { Controller, Post, Body, Get, UseGuards, Req, UsePipes, ValidationPipe } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Body,
+  Get,
+  UseGuards,
+  Req,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
-import { ChangePasswordDto, InstitutionAdminLoginDto, LoginDto, RegisterDto } from './dto/login.dto';
-import { RegisterInstitutionDto, RegisterFacultyDto, RegisterStudentDto } from './dto/registration.dto';
-import { SendOtpDto, VerifyOtpDto, GoogleAuthDto, LinkGoogleDto, LinkEmailDto, VerifyLinkEmailDto } from './dto/auth-expansion.dto';
+import {
+  ChangePasswordDto,
+  InstitutionAdminLoginDto,
+  LoginDto,
+  RegisterDto,
+} from './dto/login.dto';
+import {
+  RegisterInstitutionDto,
+  RegisterFacultyDto,
+  RegisterStudentDto,
+} from './dto/registration.dto';
+import {
+  SendOtpDto,
+  VerifyOtpDto,
+  GoogleAuthDto,
+  LinkGoogleDto,
+  LinkEmailDto,
+  VerifyLinkEmailDto,
+} from './dto/auth-expansion.dto';
 import { AllowPasswordChange, JwtAuthGuard } from './jwt-auth.guard';
 
 @ApiTags('Authentication & Authorization')
@@ -11,54 +36,101 @@ import { AllowPasswordChange, JwtAuthGuard } from './jwt-auth.guard';
 export class AuthController {
   constructor(private authService: AuthService) {}
 
-  @ApiOperation({ summary: 'تسجيل الدخول مع تحديد institutionSlug وتوليد JWT Token' })
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @ApiOperation({
+    summary: 'تسجيل الدخول مع تحديد institutionSlug وتوليد JWT Token',
+  })
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Post('login')
   async login(@Body() dto: LoginDto, @Req() req: any) {
-    return this.authService.login(dto, { ip: req.ip, userAgent: req.headers['user-agent'] });
+    return this.authService.login(dto, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
-  @ApiOperation({ summary: 'تسجيل دخول مسؤول المؤسسة بالبريد الشخصي وكلمة المرور' })
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @ApiOperation({
+    summary: 'تسجيل دخول مسؤول المؤسسة بالبريد الشخصي وكلمة المرور',
+  })
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Post('login/admin')
-  async loginInstitutionAdmin(@Body() dto: InstitutionAdminLoginDto, @Req() req: any) {
-    return this.authService.loginInstitutionAdmin(dto, { ip: req.ip, userAgent: req.headers['user-agent'] });
+  async loginInstitutionAdmin(
+    @Body() dto: InstitutionAdminLoginDto,
+    @Req() req: any,
+  ) {
+    return this.authService.loginInstitutionAdmin(dto, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @AllowPasswordChange()
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Post('change-password')
   async changePassword(@Req() req: any, @Body() dto: ChangePasswordDto) {
-    return this.authService.changePassword(req.user.userId, dto);
+    return this.authService.changePassword(req.user.userId, dto, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
-  @ApiOperation({ summary: 'إنشاء حساب جديد للمؤسسة التعليمية وإنشاء حساب مسؤول المؤسسة (Atomic Transaction)' })
+  @ApiOperation({
+    summary:
+      'إنشاء حساب جديد للمؤسسة التعليمية وإنشاء حساب مسؤول المؤسسة (Atomic Transaction)',
+  })
   @Post('register/institution')
   async registerInstitution(@Body() dto: RegisterInstitutionDto) {
     return this.authService.registerInstitution(dto);
   }
 
-  @ApiOperation({ summary: 'تقديم طلب تسجيل وتكليف جديد لعضو هيئة التدريس (Pending Approval)' })
+  @ApiOperation({
+    summary: 'تقديم طلب تسجيل وتكليف جديد لعضو هيئة التدريس (Pending Approval)',
+  })
   @Post('register/faculty')
   async registerFaculty(@Body() dto: RegisterFacultyDto) {
     return this.authService.registerFaculty(dto);
   }
 
-  @ApiOperation({ summary: 'تسجيل حساب طالب جديد وتسكينه في القسم والسنة الدراسية مع التحقق الحتمي من التبعية' })
+  @ApiOperation({
+    summary:
+      'تسجيل حساب طالب جديد وتسكينه في القسم والسنة الدراسية مع التحقق الحتمي من التبعية',
+  })
   @Post('register/student')
   async registerStudent(@Body() dto: RegisterStudentDto) {
     return this.authService.registerStudent(dto);
   }
 
-  @ApiOperation({ summary: 'التسجيل العام للمستخدمين (Legacy Compatibility Endpoint)' })
+  @ApiOperation({
+    summary: 'التسجيل العام للمستخدمين (Legacy Compatibility Endpoint)',
+  })
   @Post('register')
   async register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
-  @ApiOperation({ summary: 'إرسال كود تحقق OTP عشوائي إلى البريد الإلكتروني (الانتهاء بعد 10 دقائق)' })
+  @ApiOperation({
+    summary:
+      'إرسال كود تحقق OTP عشوائي إلى البريد الإلكتروني (الانتهاء بعد 10 دقائق)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @Post('email/send-otp')
@@ -66,7 +138,10 @@ export class AuthController {
     return this.authService.sendOtp(req.user.userId);
   }
 
-  @ApiOperation({ summary: 'التحقق من كود الـ OTP وتوثيق البريد الإلكتروني (Server-Side Verification)' })
+  @ApiOperation({
+    summary:
+      'التحقق من كود الـ OTP وتوثيق البريد الإلكتروني (Server-Side Verification)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @Post('email/verify-otp')
@@ -84,7 +159,10 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @Post('email/institutional/verify-otp')
-  async verifyInstitutionalEmailOtp(@Req() req: any, @Body() dto: VerifyLinkEmailDto) {
+  async verifyInstitutionalEmailOtp(
+    @Req() req: any,
+    @Body() dto: VerifyLinkEmailDto,
+  ) {
     return this.authService.verifyInstitutionalEmailOtp(req.user.userId, dto);
   }
 
@@ -98,14 +176,22 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @Post('email/organization/verify-otp')
-  async verifyOrganizationEmailOtp(@Req() req: any, @Body() dto: VerifyLinkEmailDto) {
+  async verifyOrganizationEmailOtp(
+    @Req() req: any,
+    @Body() dto: VerifyLinkEmailDto,
+  ) {
     return this.authService.verifyOrganizationEmailOtp(req.user.userId, dto);
   }
 
-  @ApiOperation({ summary: 'تسجيل الدخول / إنشاء حساب عبر Google OAuth ID Token الحقيقي' })
+  @ApiOperation({
+    summary: 'تسجيل الدخول / إنشاء حساب عبر Google OAuth ID Token الحقيقي',
+  })
   @Post('google')
-  async googleAuth(@Body() dto: GoogleAuthDto) {
-    return this.authService.googleAuth(dto);
+  async googleAuth(@Body() dto: GoogleAuthDto, @Req() req: any) {
+    return this.authService.googleAuth(dto, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
   @ApiOperation({ summary: 'ربط حساب Google بحساب المستخدم الحالي' })
@@ -124,7 +210,9 @@ export class AuthController {
     return this.authService.unlinkGoogleAccount(req.user.userId);
   }
 
-  @ApiOperation({ summary: 'قائمة المؤسسات التعليمية المتاحة لاختيار الـ institutionSlug' })
+  @ApiOperation({
+    summary: 'قائمة المؤسسات التعليمية المتاحة لاختيار الـ institutionSlug',
+  })
   @Get('institutions')
   async getInstitutions() {
     return this.authService.getInstitutions();

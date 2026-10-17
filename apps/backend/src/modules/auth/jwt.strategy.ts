@@ -17,7 +17,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(private readonly prisma: PrismaService) {
     const jwtSecret = process.env.JWT_SECRET;
     if (!jwtSecret || jwtSecret === 'super-secret-jwt-key-jeasr-2026') {
-      throw new Error('JWT_SECRET must be configured with a private, high-entropy value before starting the backend.');
+      throw new Error(
+        'JWT_SECRET must be configured with a private, high-entropy value before starting the backend.',
+      );
     }
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -28,14 +30,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   async validate(payload: JwtPayload) {
     if (!payload || !payload.sub || !payload.institutionId) {
-      throw new UnauthorizedException('Invalid token payload or missing tenant context');
+      throw new UnauthorizedException(
+        'Invalid token payload or missing tenant context',
+      );
     }
 
     const account = await this.prisma.user.findUnique({
       where: { id: payload.sub },
-      select: { tokenVersion: true, mustChangePassword: true },
+      select: { tokenVersion: true, mustChangePassword: true, status: true },
     });
-    if (!account || (payload.tokenVersion ?? 0) !== account.tokenVersion) {
+    if (
+      !account ||
+      account.status !== 'ACTIVE' ||
+      (payload.tokenVersion ?? 0) !== account.tokenVersion
+    ) {
       throw new UnauthorizedException('Session expired. Please sign in again.');
     }
 

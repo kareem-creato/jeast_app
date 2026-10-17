@@ -40,9 +40,18 @@ describe('AuthService account identities', () => {
       findFirst: jest.fn(),
       update: jest.fn(),
     },
-    user: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    user: {
+      findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
+    },
     accountCode: { findFirst: jest.fn() },
-    loginEvent: { count: jest.fn().mockResolvedValue(0), create: jest.fn().mockResolvedValue({ id: 'event-1' }) },
+    loginEvent: {
+      count: jest.fn().mockResolvedValue(0),
+      create: jest.fn().mockResolvedValue({ id: 'event-1' }),
+      update: jest.fn().mockResolvedValue({}),
+    },
   };
   const emailService = { sendOtpEmail: jest.fn().mockResolvedValue(true) };
 
@@ -50,7 +59,10 @@ describe('AuthService account identities', () => {
     jest.clearAllMocks();
     process.env.LOGIN_EVENT_HASH_SECRET = 'test-only-hash-key';
     prisma.user.findFirst.mockResolvedValue(null);
-    prisma.accountCode.findFirst.mockResolvedValue({ accountType: 'student', account: user });
+    prisma.accountCode.findFirst.mockResolvedValue({
+      accountType: 'student',
+      account: user,
+    });
     prisma.loginEvent.count.mockResolvedValue(0);
     prisma.loginEvent.create.mockResolvedValue({ id: 'event-1' });
     prisma.institution.findFirst.mockResolvedValue(null);
@@ -59,7 +71,10 @@ describe('AuthService account identities', () => {
       providers: [
         AuthService,
         { provide: PrismaService, useValue: prisma },
-        { provide: JwtService, useValue: { sign: jest.fn().mockReturnValue('test-token') } },
+        {
+          provide: JwtService,
+          useValue: { sign: jest.fn().mockReturnValue('test-token') },
+        },
         { provide: EmailService, useValue: emailService },
       ],
     }).compile();
@@ -67,7 +82,8 @@ describe('AuthService account identities', () => {
   });
 
   afterAll(() => {
-    if (previousHashSecret === undefined) delete process.env.LOGIN_EVENT_HASH_SECRET;
+    if (previousHashSecret === undefined)
+      delete process.env.LOGIN_EVENT_HASH_SECRET;
     else process.env.LOGIN_EVENT_HASH_SECRET = previousHashSecret;
   });
 
@@ -78,34 +94,62 @@ describe('AuthService account identities', () => {
       password: 'correct-password',
     });
 
-    expect(prisma.accountCode.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ institutionId: institution.id, status: 'active' }),
-    }));
+    expect(prisma.accountCode.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          institutionId: institution.id,
+          status: 'active',
+        }),
+      }),
+    );
     expect(result.user.accountCode).toBe(user.accountCode);
-    expect(prisma.loginEvent.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ success: true, loginType: 'code', accountCode: user.accountCode.toUpperCase() }),
-    }));
-    expect(JSON.stringify(prisma.loginEvent.create.mock.calls)).not.toContain('correct-password');
+    expect(result.user.emailVerified).toBe(true);
+    expect(prisma.loginEvent.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'event-1' },
+        data: expect.objectContaining({ success: true, failureReason: null }),
+      }),
+    );
+    expect(prisma.loginEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          accountCode: user.accountCode.toUpperCase(),
+          loginType: 'code',
+        }),
+      }),
+    );
+    expect(JSON.stringify(prisma.loginEvent.create.mock.calls)).not.toContain(
+      'correct-password',
+    );
   });
 
   it('does not allow student email login or administrator code login', async () => {
-    await expect(auth.login({
-      institutionSlug: institution.slug,
-      accountCode: user.email,
-      password: 'correct-password',
-    } as any)).rejects.toThrow('بيانات الدخول غير صحيحة');
+    await expect(
+      auth.login({
+        institutionSlug: institution.slug,
+        accountCode: user.email,
+        password: 'correct-password',
+      } as any),
+    ).rejects.toThrow('بيانات الدخول غير صحيحة');
     expect(prisma.user.findFirst).not.toHaveBeenCalled();
 
-    await expect(auth.loginInstitutionAdmin({
-      institutionSlug: institution.slug,
-      email: user.accountCode!,
-      password: 'correct-password',
-    } as any)).rejects.toThrow('بيانات الدخول غير صحيحة');
+    await expect(
+      auth.loginInstitutionAdmin({
+        institutionSlug: institution.slug,
+        email: user.accountCode!,
+        password: 'correct-password',
+      } as any),
+    ).rejects.toThrow('بيانات الدخول غير صحيحة');
     expect(prisma.accountCode.findFirst).not.toHaveBeenCalled();
   });
 
   it('allows institution administrator login by personal email only', async () => {
-    const admin = { ...user, id: 'admin-1', email: 'admin@example.com', role: Role.ADMIN };
+    const admin = {
+      ...user,
+      id: 'admin-1',
+      email: 'admin@example.com',
+      role: Role.ADMIN,
+    };
     prisma.user.findFirst.mockResolvedValue(admin);
     const result = await auth.loginInstitutionAdmin({
       institutionSlug: institution.slug,
@@ -113,31 +157,43 @@ describe('AuthService account identities', () => {
       password: 'correct-password',
     });
     expect(result.user.role).toBe(Role.ADMIN);
-    expect(prisma.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { institutionId: institution.id, email: admin.email, role: Role.ADMIN },
-    }));
+    expect(result.user.emailVerified).toBe(true);
+    expect(prisma.user.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          institutionId: institution.id,
+          email: admin.email,
+          role: Role.ADMIN,
+        },
+      }),
+    );
   });
 
   it('does not allow the legacy registration route to create elevated roles', async () => {
     const previousFlag = process.env.SELF_REGISTRATION_ENABLED;
     process.env.SELF_REGISTRATION_ENABLED = 'true';
     try {
-    await expect(auth.register({
-      institutionSlug: institution.slug,
-      name: 'Unexpected Admin',
-      email: 'admin@example.com',
-      password: 'correct-password',
-      role: Role.ADMIN,
-    })).rejects.toThrow(BadRequestException);
-    await expect(auth.register({
-      institutionSlug: institution.slug,
-      name: 'Unexpected Faculty',
-      email: 'faculty@example.com',
-      password: 'correct-password',
-      role: Role.FACULTY,
-    })).rejects.toThrow(BadRequestException);
+      await expect(
+        auth.register({
+          institutionSlug: institution.slug,
+          name: 'Unexpected Admin',
+          email: 'admin@example.com',
+          password: 'correct-password',
+          role: Role.ADMIN,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        auth.register({
+          institutionSlug: institution.slug,
+          name: 'Unexpected Faculty',
+          email: 'faculty@example.com',
+          password: 'correct-password',
+          role: Role.FACULTY,
+        }),
+      ).rejects.toThrow(BadRequestException);
     } finally {
-      if (previousFlag === undefined) delete process.env.SELF_REGISTRATION_ENABLED;
+      if (previousFlag === undefined)
+        delete process.env.SELF_REGISTRATION_ENABLED;
       else process.env.SELF_REGISTRATION_ENABLED = previousFlag;
     }
   });
@@ -153,17 +209,25 @@ describe('AuthService account identities', () => {
   it('sends a separate verification code before linking a campus email', async () => {
     prisma.user.findUnique.mockResolvedValue({ ...user, institution });
     prisma.user.update.mockResolvedValue({});
-    const result = await auth.sendInstitutionalEmailOtp('student-1', { email: 'Student@university.edu' });
+    const result = await auth.sendInstitutionalEmailOtp('student-1', {
+      email: 'Student@university.edu',
+    });
 
     expect(result.success).toBe(true);
-    expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: user.id },
-      data: expect.objectContaining({
-        institutionalEmailPending: 'student@university.edu',
-        institutionalEmailOtpHash: expect.any(String),
-        institutionalEmailOtpExpires: expect.any(Date),
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: user.id },
+        data: expect.objectContaining({
+          institutionalEmailPending: 'student@university.edu',
+          institutionalEmailOtpHash: expect.any(String),
+          institutionalEmailOtpExpires: expect.any(Date),
+        }),
       }),
-    }));
-    expect(emailService.sendOtpEmail).toHaveBeenCalledWith('student@university.edu', expect.any(String), user.name);
+    );
+    expect(emailService.sendOtpEmail).toHaveBeenCalledWith(
+      'student@university.edu',
+      expect.any(String),
+      user.name,
+    );
   });
 });
