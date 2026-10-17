@@ -211,7 +211,7 @@ model User {
   academicTitle                String?    @map("academic_title")
 
   googleId        String?   @unique
-  emailVerified   Boolean   @default(false)
+  emailVerified   Boolean   @default(false) @map("email_verified")
   emailOtpHash    String?
   emailOtpExpires DateTime?
   avatarUrl       String?
@@ -243,6 +243,7 @@ model User {
   loginEvents           LoginEvent[]
 
   mustChangePassword Boolean @default(false) @map("must_change_password")
+  tokenVersion       Int     @default(0) @map("token_version")
 
   @@index([institutionId])
   @@index([email])

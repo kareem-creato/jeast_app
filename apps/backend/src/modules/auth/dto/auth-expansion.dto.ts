@@ -3,28 +3,18 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 
 export class SendOtpDto {
-  @ApiProperty({ example: 'student@jeasr.edu', description: 'البريد الإلكتروني لإرسال كود التحقق' })
+  @ApiPropertyOptional({ description: 'Ignored: the authenticated account determines the destination email.' })
+  @IsOptional()
   @IsEmail({}, { message: 'صيغة البريد الإلكتروني غير صحيحة' })
-  @IsNotEmpty({ message: 'البريد الإلكتروني مطلوب' })
-  email: string;
+  email?: string;
 
-  @ApiProperty({ example: 'jeasr-demo', description: 'رمز المؤسسة التعليمية' })
+  @ApiPropertyOptional({ description: 'Ignored: the authenticated account determines the institution.' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'رمز المؤسسة مطلوب' })
-  institutionSlug: string;
+  institutionSlug?: string;
 }
 
 export class VerifyOtpDto {
-  @ApiProperty({ example: 'student@jeasr.edu', description: 'البريد الإلكتروني' })
-  @IsEmail({}, { message: 'صيغة البريد الإلكتروني غير صحيحة' })
-  @IsNotEmpty({ message: 'البريد الإلكتروني مطلوب' })
-  email: string;
-
-  @ApiProperty({ example: 'jeasr-demo', description: 'رمز المؤسسة التعليمية' })
-  @IsString()
-  @IsNotEmpty({ message: 'رمز المؤسسة مطلوب' })
-  institutionSlug: string;
-
   @ApiProperty({ example: '123456', description: 'رمز التحقق OTP المكون من 6 أرقام' })
   @IsString()
   @IsNotEmpty({ message: 'رمز التحقق مطلوب' })

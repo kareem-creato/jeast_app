@@ -8,6 +8,7 @@ import { EmailService } from './email.service';
 import { PrismaService } from '../../core/database/prisma.service';
 
 describe('AuthService account identities', () => {
+  const previousHashSecret = process.env.LOGIN_EVENT_HASH_SECRET;
   let auth: AuthService;
   const institution = {
     id: 'institution-1',
@@ -19,7 +20,7 @@ describe('AuthService account identities', () => {
   const user = {
     id: 'student-1',
     email: 'student@example.com',
-    accountCode: 'STU-AB12CD34EF',
+    accountCode: 'A1b2C3d4E5',
     passwordHash: '',
     name: 'Test Student',
     role: Role.STUDENT,
@@ -30,6 +31,8 @@ describe('AuthService account identities', () => {
     institutionId: institution.id,
     departmentId: null,
     academicLevelId: null,
+    mustChangePassword: false,
+    tokenVersion: 0,
   };
   const prisma = {
     institution: {
@@ -37,13 +40,19 @@ describe('AuthService account identities', () => {
       findFirst: jest.fn(),
       update: jest.fn(),
     },
-    user: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+    user: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    accountCode: { findFirst: jest.fn() },
+    loginEvent: { count: jest.fn().mockResolvedValue(0), create: jest.fn().mockResolvedValue({ id: 'event-1' }) },
   };
   const emailService = { sendOtpEmail: jest.fn().mockResolvedValue(true) };
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    process.env.LOGIN_EVENT_HASH_SECRET = 'test-only-hash-key';
     prisma.user.findFirst.mockResolvedValue(null);
+    prisma.accountCode.findFirst.mockResolvedValue({ accountType: 'student', account: user });
+    prisma.loginEvent.count.mockResolvedValue(0);
+    prisma.loginEvent.create.mockResolvedValue({ id: 'event-1' });
     prisma.institution.findFirst.mockResolvedValue(null);
     user.passwordHash = await bcrypt.hash('correct-password', 4);
     const module: TestingModule = await Test.createTestingModule({
@@ -57,33 +66,56 @@ describe('AuthService account identities', () => {
     auth = module.get(AuthService);
   });
 
-  it('allows login with the generated account code and enforces the selected role', async () => {
-    prisma.user.findFirst.mockResolvedValue(user);
+  afterAll(() => {
+    if (previousHashSecret === undefined) delete process.env.LOGIN_EVENT_HASH_SECRET;
+    else process.env.LOGIN_EVENT_HASH_SECRET = previousHashSecret;
+  });
+
+  it('allows code login case-insensitively and records a password-free login event', async () => {
     const result = await auth.login({
       institutionSlug: institution.slug,
-      email: user.accountCode,
+      accountCode: user.accountCode!.toLowerCase(),
       password: 'correct-password',
-      role: Role.STUDENT,
     });
 
-    expect(prisma.user.findFirst).toHaveBeenCalledWith({
-      where: {
-        institutionId: institution.id,
-        OR: [
-          { email: user.accountCode.toLowerCase() },
-          { accountCode: user.accountCode },
-          { institutionalEmail: user.accountCode.toLowerCase(), institutionalEmailVerified: true },
-        ],
-      },
-    });
+    expect(prisma.accountCode.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ institutionId: institution.id, status: 'active' }),
+    }));
     expect(result.user.accountCode).toBe(user.accountCode);
+    expect(prisma.loginEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ success: true, loginType: 'code', accountCode: user.accountCode.toUpperCase() }),
+    }));
+    expect(JSON.stringify(prisma.loginEvent.create.mock.calls)).not.toContain('correct-password');
+  });
 
+  it('does not allow student email login or administrator code login', async () => {
     await expect(auth.login({
       institutionSlug: institution.slug,
-      email: user.accountCode,
+      accountCode: user.email,
       password: 'correct-password',
-      role: Role.FACULTY,
-    })).rejects.toThrow('نوع الحساب المحدد لا يطابق هذا الحساب');
+    } as any)).rejects.toThrow('بيانات الدخول غير صحيحة');
+    expect(prisma.user.findFirst).not.toHaveBeenCalled();
+
+    await expect(auth.loginInstitutionAdmin({
+      institutionSlug: institution.slug,
+      email: user.accountCode!,
+      password: 'correct-password',
+    } as any)).rejects.toThrow('بيانات الدخول غير صحيحة');
+    expect(prisma.accountCode.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('allows institution administrator login by personal email only', async () => {
+    const admin = { ...user, id: 'admin-1', email: 'admin@example.com', role: Role.ADMIN };
+    prisma.user.findFirst.mockResolvedValue(admin);
+    const result = await auth.loginInstitutionAdmin({
+      institutionSlug: institution.slug,
+      email: admin.email,
+      password: 'correct-password',
+    });
+    expect(result.user.role).toBe(Role.ADMIN);
+    expect(prisma.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { institutionId: institution.id, email: admin.email, role: Role.ADMIN },
+    }));
   });
 
   it('does not allow the legacy registration route to create elevated roles', async () => {

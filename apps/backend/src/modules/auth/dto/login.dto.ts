@@ -1,5 +1,6 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength, IsEnum, IsOptional } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsString, MinLength, IsOptional, Matches, IsEnum, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PASSWORD_POLICY_REGEX } from '../password-policy';
 import { Role } from '@prisma/client';
 
 export class LoginDto {
@@ -8,21 +9,47 @@ export class LoginDto {
   @IsNotEmpty()
   institutionSlug: string;
 
-  @ApiProperty({ example: 'student@jeasr.edu or STU-ABC123', description: 'Personal email or account code' })
+  @ApiProperty({ example: 'A1b2C3d4E5', description: 'The account code assigned to a student or faculty member' })
   @IsString()
   @IsNotEmpty()
-  email: string;
-
-  @ApiPropertyOptional({ enum: Role, description: 'Expected account role selected in the login form' })
-  @IsEnum(Role)
-  @IsOptional()
-  role?: Role;
+  @MaxLength(64)
+  accountCode: string;
 
   @ApiProperty({ example: 'password123', description: 'User password' })
   @IsString()
   @IsNotEmpty()
-  @MinLength(6)
   password: string;
+}
+
+export class InstitutionAdminLoginDto {
+  @ApiProperty({ example: 'jeasr-demo', description: 'Unique institution slug' })
+  @IsString()
+  @IsNotEmpty()
+  institutionSlug: string;
+
+  @ApiProperty({ example: 'admin@example.com', description: 'Personal email of the institution administrator' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(320)
+  email: string;
+
+  @ApiProperty({ example: 'StrongPassword123!' })
+  @IsString()
+  @IsNotEmpty()
+  password: string;
+}
+
+export class ChangePasswordDto {
+  @ApiProperty({ example: 'InitialStrong123!' })
+  @IsString()
+  @IsNotEmpty()
+  currentPassword: string;
+
+  @ApiProperty({ example: 'NewStrongPass456!' })
+  @IsString()
+  @IsNotEmpty()
+  @Matches(PASSWORD_POLICY_REGEX)
+  newPassword: string;
 }
 
 export class RegisterDto {

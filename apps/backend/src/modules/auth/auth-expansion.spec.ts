@@ -11,7 +11,6 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
   let prismaService: any;
   let emailService: any;
 
-  const mockInstitution = { id: 'inst-1', slug: 'jeasr-demo', name: 'Jeasr Demo' };
   const mockUser = {
     id: 'user-1',
     email: 'test@jeasr.edu',
@@ -24,11 +23,9 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
 
   beforeEach(async () => {
     prismaService = {
-      institution: {
-        findUnique: jest.fn().mockResolvedValue(mockInstitution),
-      },
       user: {
-        findFirst: jest.fn().mockResolvedValue(mockUser),
+        findFirst: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(mockUser),
         update: jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...mockUser, ...data })),
       },
     };
@@ -50,10 +47,7 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
   });
 
   it('sendOtp generates a 6-digit random code, hashes it before storing, and sends email', async () => {
-    const res = await authService.sendOtp({
-      email: 'test@jeasr.edu',
-      institutionSlug: 'jeasr-demo',
-    });
+    const res = await authService.sendOtp('user-1');
 
     expect(res.success).toBe(true);
     expect(prismaService.user.update).toHaveBeenCalled();
@@ -68,17 +62,13 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
     const otpHash = await bcrypt.hash(rawOtp, 10);
     const validExpiry = new Date(Date.now() + 5 * 60 * 1000); // 5 mins in future
 
-    prismaService.user.findFirst.mockResolvedValueOnce({
+    prismaService.user.findUnique.mockResolvedValueOnce({
       ...mockUser,
       emailOtpHash: otpHash,
       emailOtpExpires: validExpiry,
     });
 
-    const res = await authService.verifyOtp({
-      email: 'test@jeasr.edu',
-      institutionSlug: 'jeasr-demo',
-      otp: '123456',
-    });
+    const res = await authService.verifyOtp('user-1', { otp: '123456' });
 
     expect(res.emailVerified).toBe(true);
     expect(prismaService.user.update).toHaveBeenCalledWith({
@@ -95,18 +85,36 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
     const otpHash = await bcrypt.hash('123456', 10);
     const expiredTime = new Date(Date.now() - 60 * 1000); // 1 min in past
 
-    prismaService.user.findFirst.mockResolvedValueOnce({
+    prismaService.user.findUnique.mockResolvedValueOnce({
       ...mockUser,
       emailOtpHash: otpHash,
       emailOtpExpires: expiredTime,
     });
 
     await expect(
-      authService.verifyOtp({
-        email: 'test@jeasr.edu',
-        institutionSlug: 'jeasr-demo',
-        otp: '123456',
-      }),
+      authService.verifyOtp('user-1', { otp: '123456' }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('sends and verifies OTP for the authenticated account ID even when another account has the same email', async () => {
+    const secondAccount = { ...mockUser, id: 'user-2', email: mockUser.email };
+    prismaService.user.findUnique.mockImplementation(({ where }) =>
+      Promise.resolve(where.id === 'user-2' ? secondAccount : mockUser),
+    );
+    await authService.sendOtp('user-2');
+    expect(prismaService.user.findUnique).toHaveBeenCalledWith({ where: { id: 'user-2' } });
+    expect(emailService.sendOtpEmail).toHaveBeenCalledWith(secondAccount.email, expect.any(String), secondAccount.name);
+    const sentOtp = emailService.sendOtpEmail.mock.calls[0][1];
+    prismaService.user.findUnique.mockResolvedValueOnce({
+      ...secondAccount,
+      emailOtpHash: await bcrypt.hash(sentOtp, 10),
+      emailOtpExpires: new Date(Date.now() + 5 * 60 * 1000),
+    });
+    await authService.verifyOtp('user-2', { otp: sentOtp });
+    expect(prismaService.user.update).toHaveBeenLastCalledWith({
+      where: { id: 'user-2' },
+      data: { emailVerified: true, emailOtpHash: null, emailOtpExpires: null },
+    });
+    expect(prismaService.user.findFirst).not.toHaveBeenCalled();
   });
 });

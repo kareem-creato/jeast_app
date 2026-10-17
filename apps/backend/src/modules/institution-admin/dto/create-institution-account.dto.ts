@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PASSWORD_POLICY_REGEX } from '../../auth/password-policy';
 import {
   IsBoolean,
   IsEmail,
@@ -9,8 +10,6 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-
-const STRONG_PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}$/;
 
 export class CreateFacultyAccountDto {
   @ApiProperty({ example: 'د. أحمد محمود' })
@@ -27,7 +26,7 @@ export class CreateFacultyAccountDto {
 
   @ApiProperty({ example: 'StrongPassword123!' })
   @IsString()
-  @Matches(STRONG_PASSWORD_PATTERN, {
+  @Matches(PASSWORD_POLICY_REGEX, {
     message: 'كلمة المرور يجب أن تكون 12 خانة على الأقل وتحتوي أحرفاً كبيرة وصغيرة ورقماً ورمزاً',
   })
   password: string;
@@ -59,7 +58,7 @@ export class CreateStudentAccountDto {
 
   @ApiProperty({ example: 'StrongPassword123!' })
   @IsString()
-  @Matches(STRONG_PASSWORD_PATTERN, {
+  @Matches(PASSWORD_POLICY_REGEX, {
     message: 'كلمة المرور يجب أن تكون 12 خانة على الأقل وتحتوي أحرفاً كبيرة وصغيرة ورقماً ورمزاً',
   })
   password: string;

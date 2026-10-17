@@ -18,9 +18,9 @@ import {
   CreateFacultyAccountDto,
   CreateStudentAccountDto,
 } from './dto/create-institution-account.dto';
+import { isStrongPassword } from '../auth/password-policy';
 
 const BCRYPT_ROUNDS = 12;
-const WEAK_PASSWORDS = new Set(['123456', '12345678', 'password123!', 'qwerty12345!']);
 
 const ACCOUNT_SELECT = {
   id: true,
@@ -207,15 +207,7 @@ export class InstitutionAccountsService {
   }
 
   private async hashPassword(password: string): Promise<string> {
-    if (
-      typeof password !== 'string' ||
-      password.length < 12 ||
-      !/[a-z]/.test(password) ||
-      !/[A-Z]/.test(password) ||
-      !/\d/.test(password) ||
-      !/[^A-Za-z0-9]/.test(password) ||
-      WEAK_PASSWORDS.has(password.toLowerCase())
-    ) {
+    if (!isStrongPassword(password)) {
       throw new BadRequestException(
         'كلمة المرور ضعيفة؛ استخدم 12 خانة على الأقل مع أحرف كبيرة وصغيرة ورقم ورمز',
       );

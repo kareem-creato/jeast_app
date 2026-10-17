@@ -12,10 +12,40 @@ import * as crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../../core/database/prisma.service';
 import { EmailService } from './email.service';
-import { LoginDto, RegisterDto } from './dto/login.dto';
+import { ChangePasswordDto, InstitutionAdminLoginDto, LoginDto, RegisterDto } from './dto/login.dto';
 import { RegisterInstitutionDto, RegisterFacultyDto, RegisterStudentDto } from './dto/registration.dto';
 import { SendOtpDto, VerifyOtpDto, GoogleAuthDto, LinkGoogleDto, LinkEmailDto, VerifyLinkEmailDto } from './dto/auth-expansion.dto';
 import { Role, UserStatus, JoinRequestStatus, Prisma } from '@prisma/client';
+import { ACCOUNT_CODE_REGEX } from './account-code';
+import { isStrongPassword } from './password-policy';
+
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 12);
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const ACCOUNT_FAILURE_LIMIT = 5;
+const IP_FAILURE_LIMIT = 20;
+const BCRYPT_ROUNDS = 12;
+const MIN_LOGIN_RESPONSE_MS = 500;
+const INVALID_CREDENTIALS = 'بيانات الدخول غير صحيحة';
+
+type LoginContext = { ip?: string; userAgent?: string };
+type LoginMode = 'code' | 'admin_email';
+type LoginAccount = {
+  id: string;
+  email: string;
+  accountCode: string | null;
+  passwordHash: string;
+  name: string;
+  role: Role;
+  status: UserStatus;
+  emailVerified?: boolean;
+  googleId: string | null;
+  avatarUrl: string | null;
+  institutionId: string;
+  departmentId: string | null;
+  academicLevelId: string | null;
+  mustChangePassword: boolean;
+  tokenVersion: number;
+};
 
 @Injectable()
 export class AuthService {
@@ -37,88 +67,232 @@ export class AuthService {
     }
   }
 
-  async login(dto: LoginDto) {
-    // 1. Resolve institution by institutionSlug
+  async login(dto: LoginDto, context: LoginContext = {}) {
+    return this.authenticate({
+      institutionSlug: dto.institutionSlug,
+      identifier: dto.accountCode,
+      password: dto.password,
+      mode: 'code',
+      context,
+    });
+  }
+
+  async loginInstitutionAdmin(dto: InstitutionAdminLoginDto, context: LoginContext = {}) {
+    return this.authenticate({
+      institutionSlug: dto.institutionSlug,
+      identifier: dto.email,
+      password: dto.password,
+      mode: 'admin_email',
+      context,
+    });
+  }
+
+  private async authenticate(input: {
+    institutionSlug: string;
+    identifier: string;
+    password: string;
+    mode: LoginMode;
+    context: LoginContext;
+  }) {
+    const startedAt = Date.now();
+    const normalizedIdentifier = input.mode === 'code'
+      ? input.identifier.trim().toUpperCase()
+      : input.identifier.trim().toLowerCase();
+    const hashKey = process.env.LOGIN_EVENT_HASH_SECRET || process.env.JWT_SECRET;
+    if (!hashKey) throw new Error('JWT_SECRET or LOGIN_EVENT_HASH_SECRET must be configured.');
+    const identifierHash = crypto.createHmac('sha256', hashKey)
+      .update(`${input.mode}:${normalizedIdentifier}`)
+      .digest('hex');
+    const attemptedCode = input.mode === 'code' && ACCOUNT_CODE_REGEX.test(normalizedIdentifier)
+      ? normalizedIdentifier
+      : null;
     const institution = await this.prisma.institution.findUnique({
-      where: { slug: dto.institutionSlug },
+      where: { slug: input.institutionSlug },
+      select: { id: true, slug: true, name: true },
     });
+    const locked = await this.isLoginLocked(identifierHash, input.context.ip);
+    let account: LoginAccount | null = null;
 
-    if (!institution) {
-      throw new NotFoundException(`المؤسسة التعليمية بالرمز (${dto.institutionSlug}) غير موجودة`);
-    }
-
-    // 2. Resolve user within this specific institution
-    const identifier = dto.email.trim();
-    let user = await this.prisma.user.findFirst({
-      where: {
-        institutionId: institution.id,
-        OR: [
-          { email: identifier.toLowerCase() },
-          { accountCode: identifier.toUpperCase() },
-          { institutionalEmail: identifier.toLowerCase(), institutionalEmailVerified: true },
-        ],
-      },
-    });
-
-    if (!user && institution.organizationEmailVerified && institution.organizationEmail?.toLowerCase() === identifier.toLowerCase()) {
-      user = await this.prisma.user.findFirst({
-        where: { institutionId: institution.id, role: Role.ADMIN },
+    if (institution && !locked && input.mode === 'code' && attemptedCode) {
+      const codeRecord = await this.prisma.accountCode.findFirst({
+        where: {
+          institutionId: institution.id,
+          status: 'active',
+          code: { equals: normalizedIdentifier, mode: 'insensitive' },
+          accountType: { in: ['student', 'faculty'] },
+        },
+        select: {
+          accountType: true,
+          account: {
+            select: {
+              id: true, email: true, accountCode: true, passwordHash: true, name: true,
+              role: true, status: true, googleId: true, avatarUrl: true, institutionId: true,
+              departmentId: true, academicLevelId: true, mustChangePassword: true, tokenVersion: true,
+            },
+          },
+        },
       });
+      const roleMatches = codeRecord?.account && (
+        (codeRecord.accountType === 'student' && codeRecord.account.role === Role.STUDENT) ||
+        (codeRecord.accountType === 'faculty' && codeRecord.account.role === Role.FACULTY)
+      );
+      if (roleMatches) account = codeRecord!.account as LoginAccount;
+    } else if (institution && !locked && input.mode === 'admin_email') {
+      account = await this.prisma.user.findFirst({
+        where: { institutionId: institution.id, email: normalizedIdentifier, role: Role.ADMIN },
+        select: {
+          id: true, email: true, accountCode: true, passwordHash: true, name: true, role: true,
+          status: true, googleId: true, avatarUrl: true, institutionId: true, departmentId: true,
+          academicLevelId: true, mustChangePassword: true, tokenVersion: true,
+        },
+      }) as LoginAccount | null;
     }
 
-    if (!user) {
-      throw new UnauthorizedException('بيانات الدخول غير صحيحة أو المستخدم غير مسجل بهذه المؤسسة');
+    const passwordValid = await bcrypt.compare(
+      input.password,
+      account?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+    const active = account?.status === UserStatus.ACTIVE;
+    const accepted = Boolean(institution && !locked && account && passwordValid && active);
+    const failureReason = !institution
+      ? 'institution_not_found'
+      : locked
+        ? 'rate_limited'
+        : !account
+          ? 'account_not_found_or_disabled_or_wrong_type'
+          : !passwordValid
+            ? 'invalid_password'
+            : !active
+              ? 'account_inactive_or_pending'
+              : null;
+
+    await this.recordLoginEvent({
+      mode: input.mode,
+      identifierHash,
+      attemptedCode,
+      accountId: account?.id ?? null,
+      institutionId: institution?.id ?? null,
+      ip: input.context.ip,
+      userAgent: input.context.userAgent,
+      success: accepted,
+      failureReason,
+    });
+
+    if (!accepted || !account || !institution) {
+      await this.equalizeLoginResponse(startedAt);
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
-    if (dto.role && dto.role !== user.role) {
-      throw new UnauthorizedException('نوع الحساب المحدد لا يطابق هذا الحساب');
-    }
-
-    // 3. Verify password hash
-    const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!isPasswordValid) {
-      throw new UnauthorizedException('بيانات الدخول غير صحيحة');
-    }
-
-    // 4. Verify Account Status
-    if (user.status === UserStatus.PENDING_APPROVAL) {
-      throw new UnauthorizedException('حسابك قيد المراجعة والموافقة من قبل إدارة المؤسسة التعليمية');
-    }
-
-    if (user.status === UserStatus.INACTIVE) {
-      throw new UnauthorizedException('حسابك غير نشط، يرجى التواصل مع إدارة المؤسسة');
-    }
-
-    // 5. Generate JWT payload with explicit tenant institutionId
     const payload = {
-      sub: user.id,
-      email: user.email,
-      role: user.role,
+      sub: account.id,
+      email: account.email,
+      role: account.role,
       institutionId: institution.id,
       institutionSlug: institution.slug,
+      tokenVersion: account.tokenVersion ?? 0,
+      mustChangePassword: account.mustChangePassword,
     };
-
-    const accessToken = this.jwtService.sign(payload);
-
+    await this.equalizeLoginResponse(startedAt);
     return {
-      accessToken,
+      accessToken: this.jwtService.sign(payload),
+      mustChangePassword: account.mustChangePassword,
       user: {
-        id: user.id,
-        accountCode: user.accountCode,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        status: user.status,
-        emailVerified: user.emailVerified,
-        googleId: user.googleId,
-        isGoogleLinked: !!user.googleId,
-        avatarUrl: user.avatarUrl,
+        id: account.id,
+        accountCode: account.accountCode,
+        name: account.name,
+        email: account.email,
+        role: account.role,
+        status: account.status,
+        emailVerified: account.emailVerified ?? false,
+        googleId: account.googleId,
+        isGoogleLinked: !!account.googleId,
+        avatarUrl: account.avatarUrl,
         institutionId: institution.id,
         institutionSlug: institution.slug,
         institutionName: institution.name,
-        departmentId: user.departmentId,
-        academicLevelId: user.academicLevelId,
+        departmentId: account.departmentId,
+        academicLevelId: account.academicLevelId,
       },
+    };
+  }
+
+  private async equalizeLoginResponse(startedAt: number): Promise<void> {
+    const remaining = MIN_LOGIN_RESPONSE_MS - (Date.now() - startedAt);
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+  }
+
+  private async isLoginLocked(identifierHash: string, ip?: string): Promise<boolean> {
+    const since = new Date(Date.now() - LOGIN_WINDOW_MS);
+    const counts = await Promise.all([
+      this.prisma.loginEvent.count({
+        where: { identifierHash, success: false, createdAt: { gte: since } },
+      }),
+      ip
+        ? this.prisma.loginEvent.count({ where: { ip, success: false, createdAt: { gte: since } } })
+        : Promise.resolve(0),
+    ]);
+    return counts[0] >= ACCOUNT_FAILURE_LIMIT || counts[1] >= IP_FAILURE_LIMIT;
+  }
+
+  private async recordLoginEvent(event: {
+    mode: LoginMode;
+    identifierHash: string;
+    attemptedCode: string | null;
+    accountId: string | null;
+    institutionId: string | null;
+    ip?: string;
+    userAgent?: string;
+    success: boolean;
+    failureReason: string | null;
+  }): Promise<void> {
+    await this.prisma.loginEvent.create({
+      data: {
+        accountCode: event.attemptedCode,
+        identifierHash: event.identifierHash,
+        accountId: event.accountId,
+        institutionId: event.institutionId,
+        loginType: event.mode,
+        success: event.success,
+        failureReason: event.failureReason,
+        ip: event.ip ?? null,
+        userAgent: event.userAgent?.slice(0, 512) ?? null,
+      },
+      select: { id: true },
+    });
+  }
+
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, passwordHash: true, tokenVersion: true },
+    });
+    if (!user) throw new UnauthorizedException(INVALID_CREDENTIALS);
+
+    const currentMatches = await bcrypt.compare(dto.currentPassword, user.passwordHash);
+    if (!currentMatches) throw new UnauthorizedException(INVALID_CREDENTIALS);
+
+    if (!isStrongPassword(dto.newPassword)) {
+      throw new BadRequestException('كلمة المرور الجديدة يجب أن تكون 12 خانة على الأقل مع أحرف كبيرة وصغيرة ورقم ورمز');
+    }
+    if (await bcrypt.compare(dto.newPassword, user.passwordHash)) {
+      throw new BadRequestException('يجب أن تختلف كلمة المرور الجديدة عن كلمة المرور الحالية');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
+    const result = await this.prisma.user.updateMany({
+      where: { id: user.id, tokenVersion: user.tokenVersion },
+      data: {
+        passwordHash,
+        mustChangePassword: false,
+        tokenVersion: { increment: 1 },
+      },
+    });
+    if (result.count !== 1) throw new UnauthorizedException(INVALID_CREDENTIALS);
+
+    return {
+      success: true,
+      message: 'تم تغيير كلمة المرور وإبطال الجلسات السابقة. سجّل الدخول مجدداً.',
+      requiresLogin: true,
     };
   }
 
@@ -425,17 +599,8 @@ export class AuthService {
 
   // --- Email Verification (OTP) Methods ---
 
-  async sendOtp(dto: SendOtpDto) {
-    const institution = await this.prisma.institution.findUnique({
-      where: { slug: dto.institutionSlug },
-    });
-    if (!institution) {
-      throw new NotFoundException(`المؤسسة التعليمية بالرمز (${dto.institutionSlug}) غير موجودة`);
-    }
-
-    const user = await this.prisma.user.findFirst({
-      where: { email: dto.email, institutionId: institution.id },
-    });
+  async sendOtp(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       throw new NotFoundException('المستخدم غير مسجل بهذه المؤسسة التعليمية');
     }
@@ -468,17 +633,8 @@ export class AuthService {
     };
   }
 
-  async verifyOtp(dto: VerifyOtpDto) {
-    const institution = await this.prisma.institution.findUnique({
-      where: { slug: dto.institutionSlug },
-    });
-    if (!institution) {
-      throw new NotFoundException(`المؤسسة التعليمية بالرمز (${dto.institutionSlug}) غير موجودة`);
-    }
-
-    const user = await this.prisma.user.findFirst({
-      where: { email: dto.email, institutionId: institution.id },
-    });
+  async verifyOtp(userId: string, dto: VerifyOtpDto) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       throw new NotFoundException('المستخدم غير مسجل بهذه المؤسسة التعليمية');
     }
@@ -697,7 +853,7 @@ export class AuthService {
 
     const googleData = await this.verifyGoogleIdToken(dto.idToken);
 
-    let user = await this.prisma.user.findFirst({
+    const matchingUsers = await this.prisma.user.findMany({
       where: {
         institutionId: institution.id,
         OR: [
@@ -705,46 +861,34 @@ export class AuthService {
           { email: googleData.email },
         ],
       },
+      take: 2,
+      select: {
+        id: true, email: true, accountCode: true, passwordHash: true, name: true, role: true,
+        status: true, googleId: true, avatarUrl: true, institutionId: true, departmentId: true,
+        academicLevelId: true, mustChangePassword: true, tokenVersion: true,
+      },
     });
+    const uniqueUsers = [...new Map(matchingUsers.map((candidate) => [candidate.id, candidate])).values()];
+    if (uniqueUsers.length !== 1) throw new UnauthorizedException(INVALID_CREDENTIALS);
 
-    if (user) {
-      if (dto.role && dto.role !== user.role) {
-        throw new UnauthorizedException('نوع الحساب المحدد لا يطابق هذا الحساب');
-      }
-      if (user.status === UserStatus.PENDING_APPROVAL) {
-        throw new UnauthorizedException('حسابك قيد المراجعة والموافقة من قبل إدارة المؤسسة التعليمية');
-      }
-      if (user.status === UserStatus.INACTIVE) {
-        throw new UnauthorizedException('حسابك غير نشط، يرجى التواصل مع إدارة المؤسسة');
-      }
+    let user = uniqueUsers[0];
+    if (
+      (dto.role && dto.role !== user.role) ||
+      user.status !== UserStatus.ACTIVE ||
+      (user.googleId && user.googleId !== googleData.googleId) ||
+      (!user.googleId && user.email.toLowerCase() !== googleData.email.toLowerCase())
+    ) {
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
+    }
+
+    if (!user.googleId) {
       user = await this.prisma.user.update({
         where: { id: user.id },
-        data: {
-          googleId: googleData.googleId,
-          emailVerified: true,
-          avatarUrl: user.avatarUrl || googleData.picture || null,
-        },
-      });
-    } else {
-      const randomPassword = crypto.randomBytes(16).toString('hex');
-      const passwordHash = await bcrypt.hash(randomPassword, 10);
-      const userRole = dto.role || Role.STUDENT;
-      if (userRole !== Role.STUDENT) {
-        throw new BadRequestException('تسجيل Google متاح للطلاب فقط؛ حساب المؤسسة وأعضاء هيئة التدريس لهما مسارات اعتماد منفصلة');
-      }
-
-      user = await this.prisma.user.create({
-        data: {
-          email: googleData.email.trim().toLowerCase(),
-          name: googleData.name,
-          passwordHash,
-          role: userRole,
-          accountCode: this.createAccountCode(userRole),
-          status: UserStatus.ACTIVE,
-          googleId: googleData.googleId,
-          emailVerified: true,
-          avatarUrl: googleData.picture || null,
-          institutionId: institution.id,
+        data: { googleId: googleData.googleId, emailVerified: true, avatarUrl: googleData.picture || null },
+        select: {
+          id: true, email: true, accountCode: true, passwordHash: true, name: true, role: true,
+          status: true, googleId: true, avatarUrl: true, institutionId: true, departmentId: true,
+          academicLevelId: true, mustChangePassword: true, tokenVersion: true,
         },
       });
     }
@@ -755,12 +899,15 @@ export class AuthService {
       role: user.role,
       institutionId: institution.id,
       institutionSlug: institution.slug,
+      tokenVersion: user.tokenVersion ?? 0,
+      mustChangePassword: user.mustChangePassword,
     };
 
     const accessToken = this.jwtService.sign(payload);
 
     return {
       accessToken,
+      mustChangePassword: user.mustChangePassword,
       user: {
         id: user.id,
         accountCode: user.accountCode,
@@ -768,7 +915,7 @@ export class AuthService {
         email: user.email,
         role: user.role,
         status: user.status,
-        emailVerified: user.emailVerified,
+        emailVerified: true,
         googleId: user.googleId,
         isGoogleLinked: !!user.googleId,
         avatarUrl: user.avatarUrl,

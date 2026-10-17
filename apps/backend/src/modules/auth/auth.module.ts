@@ -17,7 +17,7 @@ if (!jwtSecret || jwtSecret === 'super-secret-jwt-key-jeasr-2026') {
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.register({
       secret: jwtSecret,
-      signOptions: { expiresIn: '7d' },
+      signOptions: { expiresIn: '30m' },
     }),
   ],
   controllers: [AuthController],
