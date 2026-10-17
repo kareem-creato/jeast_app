@@ -100,6 +100,11 @@ describe('AuthService account identities', () => {
           institutionId: institution.id,
           status: 'active',
         }),
+        select: expect.objectContaining({
+          account: expect.objectContaining({
+            select: expect.objectContaining({ emailVerified: true }),
+          }),
+        }),
       }),
     );
     expect(result.user.accountCode).toBe(user.accountCode);
@@ -165,6 +170,7 @@ describe('AuthService account identities', () => {
           email: admin.email,
           role: Role.ADMIN,
         },
+        select: expect.objectContaining({ emailVerified: true }),
       }),
     );
   });
