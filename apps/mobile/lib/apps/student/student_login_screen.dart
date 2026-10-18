@@ -48,6 +48,10 @@ class _StudentLoginScreenState extends ConsumerState<StudentLoginScreen> {
         );
 
     if (success && mounted) {
+      if (ref.read(authProvider).otpPending) {
+        context.go('/login-otp');
+        return;
+      }
       context.go(
         ref.read(authProvider).mustChangePassword
             ? '/change-password'

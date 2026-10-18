@@ -20,6 +20,7 @@ import { TenantScopeGuard } from '../../core/tenancy/tenant-scope.guard';
 import { InstitutionAccountsService } from './institution-accounts.service';
 import { CreateFacultyAccountDto, CreateStudentAccountDto } from './dto/create-institution-account.dto';
 import { ResendCredentialsDto } from './dto/resend-credentials.dto';
+import { UpdateAccountEmailDto } from './dto/update-account-email.dto';
 
 @ApiTags('Institution Administration & Governance')
 @Controller('institution-admin')
@@ -66,6 +67,16 @@ export class InstitutionAdminController {
   @Post('accounts/:id/resend-credentials')
   async resendCredentials(@Param('id') id: string, @Body() dto: ResendCredentialsDto, @Req() req: any) {
     return this.institutionAccountsService.resendCredentials(id, dto.password, req.user);
+  }
+
+  @ApiOperation({ summary: 'تصحيح البريد الشخصي لحساب وإعادة إرسال بيانات الدخول' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @Roles(Role.ADMIN)
+  @Patch('accounts/:id/personal-email')
+  async updateAccountEmail(@Param('id') id: string, @Body() dto: UpdateAccountEmailDto, @Req() req: any) {
+    return this.institutionAccountsService.updatePersonalEmailAndResend(id, dto.email, dto.password, req.user);
   }
 
   @ApiOperation({ summary: 'عرض حالات إرسال بيانات الدخول التابعة للمؤسسة' })

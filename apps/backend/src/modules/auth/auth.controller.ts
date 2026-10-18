@@ -7,6 +7,7 @@ import {
   Req,
   UsePipes,
   ValidationPipe,
+  Param,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
@@ -29,12 +30,14 @@ import {
   LinkEmailDto,
   VerifyLinkEmailDto,
 } from './dto/auth-expansion.dto';
-import { AllowPasswordChange, JwtAuthGuard } from './jwt-auth.guard';
+import { AllowOtpPending, AllowPasswordChange, JwtAuthGuard } from './jwt-auth.guard';
+import { OtpLoginService } from './otp-login.service';
+import { VerifyLoginOtpDto } from './dto/auth-expansion.dto';
 
 @ApiTags('Authentication & Authorization')
 @Controller('auth')
 export class AuthController {
-  constructor(private authService: AuthService) {}
+  constructor(private authService: AuthService, private otpLoginService: OtpLoginService) {}
 
   @ApiOperation({
     summary: 'تسجيل الدخول مع تحديد institutionSlug وتوليد JWT Token',
@@ -73,6 +76,37 @@ export class AuthController {
       ip: req.ip,
       userAgent: req.headers['user-agent'],
     });
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @AllowOtpPending()
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @Post('login/verify-otp')
+  async verifyLoginOtp(@Req() req: any, @Body() dto: VerifyLoginOtpDto) {
+    return this.otpLoginService.verify(req.user, dto.code, { ip: req.ip, userAgent: req.headers['user-agent'] });
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @AllowOtpPending()
+  @Post('login/resend-otp')
+  async resendLoginOtp(@Req() req: any) {
+    return this.otpLoginService.resend(req.user, { ip: req.ip, userAgent: req.headers['user-agent'] });
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('trusted-devices')
+  async listTrustedDevices(@Req() req: any) {
+    return this.otpLoginService.listDevices(req.user);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('trusted-devices/:id/revoke')
+  async revokeTrustedDevice(@Req() req: any, @Param('id') id: string) {
+    return this.otpLoginService.revokeDevice(req.user, id);
   }
 
   @ApiBearerAuth()

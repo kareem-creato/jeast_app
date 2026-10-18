@@ -7,6 +7,7 @@ import { EmailService } from './email.service';
 import { JwtStrategy } from './jwt.strategy';
 import { PrismaService } from '../../core/database/prisma.service';
 import { getAuthLimits } from './auth-limits';
+import { OtpLoginService } from './otp-login.service';
 
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret || jwtSecret === 'super-secret-jwt-key-jeasr-2026') {
@@ -22,7 +23,7 @@ if (!jwtSecret || jwtSecret === 'super-secret-jwt-key-jeasr-2026') {
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, EmailService, JwtStrategy, PrismaService],
+  providers: [AuthService, EmailService, JwtStrategy, PrismaService, OtpLoginService],
   exports: [AuthService, EmailService, JwtModule, PassportModule],
 })
 export class AuthModule {}

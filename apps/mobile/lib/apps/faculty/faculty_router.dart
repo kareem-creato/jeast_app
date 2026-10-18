@@ -16,6 +16,7 @@ import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
 import '../../features/auth/domain/user_role.dart';
 import '../../features/auth/presentation/change_password_screen.dart';
+import '../../features/auth/presentation/login_otp_screen.dart';
 
 final facultyRouterStateProvider = Provider<GoRouter>((ref) {
   final refreshListenable = ref.watch(authListenableProvider);
@@ -42,6 +43,7 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
         builder: (context, state) =>
             const ChangePasswordScreen(loginPath: '/faculty-login'),
       ),
+      GoRoute(path: '/login-otp', builder: (context, state) => const LoginOtpScreen(rolePath: '/faculty-home')),
       GoRoute(
         path: '/faculty-home',
         builder: (context, state) => const FacultyHomeDashboardScreen(),
@@ -113,8 +115,10 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
             : '/change-password';
       }
 
+      if (authState.otpPending) return state.matchedLocation == '/login-otp' ? null : '/login-otp';
+
       if (!authState.isAuthenticated) {
-        if (!isSplash && !isLogin) {
+        if (!isSplash && !isLogin && state.matchedLocation != '/login-otp') {
           return '/faculty-login';
         }
         return null;

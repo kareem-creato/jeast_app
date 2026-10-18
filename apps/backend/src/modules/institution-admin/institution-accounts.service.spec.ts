@@ -31,6 +31,7 @@ describe('InstitutionAccountsService', () => {
     department: { findFirst: jest.fn() },
     academicLevel: { findFirst: jest.fn() },
     accountAuditLog: { create: jest.fn() },
+    trustedDevice: { updateMany: jest.fn() },
     $queryRaw: jest.fn(),
     $executeRaw: jest.fn().mockResolvedValue(1),
   };
@@ -86,6 +87,7 @@ describe('InstitutionAccountsService', () => {
     tx.department.findFirst.mockResolvedValue({ id: studentDto.departmentId });
     tx.academicLevel.findFirst.mockResolvedValue({ id: studentDto.academicLevelId });
     tx.accountAuditLog.create.mockResolvedValue({ id: 'audit-1' });
+    tx.trustedDevice.updateMany.mockResolvedValue({ count: 0 });
     tx.$queryRaw.mockImplementation((strings: TemplateStringsArray, ...values: any[]) => {
       const sql = strings.join('?');
       if (sql.includes('INSERT INTO "users"')) {

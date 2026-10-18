@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -8,6 +11,8 @@ class SecureStorageService {
   static const String _keyUserEmail = 'jeasr_user_email_secure';
   static const String _keyMustChangePassword =
       'jeasr_must_change_password_secure';
+  static const String _keyDeviceId = 'jeasr_device_id_secure';
+  static const String _keyOtpPending = 'jeasr_otp_pending_secure';
 
   final FlutterSecureStorage _storage;
 
@@ -27,6 +32,7 @@ class SecureStorageService {
     required String userRole,
     required String userEmail,
     bool mustChangePassword = false,
+    bool otpPending = false,
   }) async {
     await _storage.write(key: _keyJwtToken, value: token);
     await _storage.write(key: _keyInstitutionSlug, value: institutionSlug);
@@ -36,6 +42,16 @@ class SecureStorageService {
       key: _keyMustChangePassword,
       value: mustChangePassword ? 'true' : 'false',
     );
+    await _storage.write(key: _keyOtpPending, value: otpPending ? 'true' : 'false');
+  }
+
+  Future<String> getOrCreateDeviceId() async {
+    final existing = await _storage.read(key: _keyDeviceId);
+    if (existing != null && existing.isNotEmpty) return existing;
+    final bytes = List<int>.generate(32, (_) => Random.secure().nextInt(256));
+    final id = base64UrlEncode(bytes).replaceAll('=', '');
+    await _storage.write(key: _keyDeviceId, value: id);
+    return id;
   }
 
   Future<String?> getAuthToken() async {
@@ -52,6 +68,7 @@ class SecureStorageService {
     final role = await _storage.read(key: _keyUserRole);
     final email = await _storage.read(key: _keyUserEmail);
     final mustChangePassword = await _storage.read(key: _keyMustChangePassword);
+    final otpPending = await _storage.read(key: _keyOtpPending);
 
     return {
       'token': token,
@@ -59,6 +76,7 @@ class SecureStorageService {
       'userRole': role,
       'userEmail': email,
       'mustChangePassword': mustChangePassword,
+      'otpPending': otpPending,
     };
   }
 
@@ -69,6 +87,7 @@ class SecureStorageService {
       _keyUserRole,
       _keyUserEmail,
       _keyMustChangePassword,
+      _keyOtpPending,
     ]) {
       try {
         await _storage.delete(key: key);

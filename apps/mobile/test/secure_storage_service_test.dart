@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:mobile/core/storage/secure_storage_service.dart';
@@ -70,6 +72,14 @@ void main() {
     test('clearSession absorbs secure-store deletion failures', () async {
       final service = SecureStorageService(_FailingDeleteStorage());
       await expectLater(service.clearSession(), completes);
+    });
+
+    test('device ID is 32 random bytes, base64url encoded and stable across reads', () async {
+      final first = await secureStorage.getOrCreateDeviceId();
+      final second = await secureStorage.getOrCreateDeviceId();
+      expect(first, hasLength(43));
+      expect(base64Url.decode('$first='), hasLength(32));
+      expect(second, first);
     });
   });
 }

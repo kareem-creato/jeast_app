@@ -5,6 +5,7 @@ import {
   ConflictException,
   BadRequestException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -35,6 +36,7 @@ import { Role, UserStatus, JoinRequestStatus, Prisma } from '@prisma/client';
 import { ACCOUNT_CODE_REGEX } from './account-code';
 import { isStrongPassword } from './password-policy';
 import { getAuthLimits } from './auth-limits';
+import { OtpLoginService } from './otp-login.service';
 
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   crypto.randomBytes(32).toString('hex'),
@@ -75,6 +77,7 @@ export class AuthService {
     private prisma: PrismaService,
     private jwtService: JwtService,
     private emailService: EmailService,
+    @Optional() private otpLoginService?: OtpLoginService,
   ) {}
 
   private createAccountCode(role: Role): string | null {
@@ -96,6 +99,7 @@ export class AuthService {
       institutionSlug: dto.institutionSlug,
       identifier: dto.accountCode,
       password: dto.password,
+      deviceId: dto.deviceId ?? null,
       mode: 'code',
       context,
     });
@@ -109,6 +113,7 @@ export class AuthService {
       institutionSlug: dto.institutionSlug,
       identifier: dto.email,
       password: dto.password,
+      deviceId: dto.deviceId ?? null,
       mode: 'admin_email',
       context,
     });
@@ -135,6 +140,7 @@ export class AuthService {
     institutionSlug: string;
     identifier: string;
     password: string;
+    deviceId: string | null;
     mode: LoginMode;
     context: LoginContext;
   }) {
@@ -266,37 +272,25 @@ export class AuthService {
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
 
-    const payload = {
-      sub: account.id,
-      email: account.email,
-      role: account.role,
-      institutionId: institution.id,
-      institutionSlug: institution.slug,
-      tokenVersion: account.tokenVersion ?? 0,
-      mustChangePassword: account.mustChangePassword,
-    };
     await this.equalizeLoginResponse(startedAt);
-    return {
-      accessToken: this.jwtService.sign(payload),
-      mustChangePassword: account.mustChangePassword,
-      user: {
-        id: account.id,
-        accountCode: account.accountCode,
-        name: account.name,
-        email: account.email,
-        role: account.role,
-        status: account.status,
-        emailVerified: account.emailVerified ?? false,
-        googleId: account.googleId,
-        isGoogleLinked: !!account.googleId,
-        avatarUrl: account.avatarUrl,
-        institutionId: institution.id,
-        institutionSlug: institution.slug,
-        institutionName: institution.name,
-        departmentId: account.departmentId,
-        academicLevelId: account.academicLevelId,
-      },
-    };
+    if (this.otpLoginService) {
+      return this.otpLoginService.loginResult(
+        account,
+        institution,
+        input.deviceId,
+        input.mode === 'admin_email' ? 'admin_email' : 'code',
+        input.context,
+      );
+    }
+    const payload = { sub: account.id, email: account.email, role: account.role,
+      institutionId: institution.id, institutionSlug: institution.slug,
+      tokenVersion: account.tokenVersion ?? 0, mustChangePassword: account.mustChangePassword };
+    return { accessToken: this.jwtService.sign(payload), mustChangePassword: account.mustChangePassword,
+      user: { id: account.id, accountCode: account.accountCode, name: account.name, email: account.email,
+        role: account.role, status: account.status, emailVerified: account.emailVerified ?? false,
+        googleId: account.googleId, isGoogleLinked: !!account.googleId, avatarUrl: account.avatarUrl,
+        institutionId: institution.id, institutionSlug: institution.slug, institutionName: institution.name,
+        departmentId: account.departmentId, academicLevelId: account.academicLevelId } };
   }
 
   private async equalizeLoginResponse(startedAt: number): Promise<void> {
@@ -422,7 +416,7 @@ export class AuthService {
   ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, passwordHash: true, tokenVersion: true },
+      select: { id: true, institutionId: true, passwordHash: true, tokenVersion: true },
     });
     if (!user) throw new UnauthorizedException(INVALID_CREDENTIALS);
 
@@ -468,16 +462,28 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
-    const result = await this.prisma.user.updateMany({
-      where: { id: user.id, tokenVersion: user.tokenVersion },
-      data: {
-        passwordHash,
-        mustChangePassword: false,
-        tokenVersion: { increment: 1 },
-      },
-    });
+    const persistPasswordChange = async (tx: any) => {
+      const changed = await tx.user.updateMany({
+        where: { id: user.id, tokenVersion: user.tokenVersion },
+        data: {
+          passwordHash,
+          mustChangePassword: false,
+          tokenVersion: { increment: 1 },
+        },
+      });
+      if (changed.count === 1 && this.otpLoginService) {
+        await tx.trustedDevice.updateMany({ where: { accountId: user.id, institutionId: user.institutionId, revokedAt: null }, data: { revokedAt: new Date() } });
+      }
+      return changed;
+    };
+    const result = this.otpLoginService && typeof this.prisma.$transaction === 'function'
+      ? await this.prisma.$transaction(persistPasswordChange, { maxWait: 30000, timeout: 30000 })
+      : await persistPasswordChange(this.prisma as any);
     if (result.count !== 1)
       throw new UnauthorizedException(INVALID_CREDENTIALS);
+    if (this.otpLoginService && typeof this.prisma.$transaction !== 'function') {
+      await this.otpLoginService.revokeAll(user.id);
+    }
 
     return {
       success: true,
@@ -1232,6 +1238,16 @@ export class AuthService {
     await this.equalizeLoginResponse(startedAt);
     if (!accepted || !user || !institution)
       throw new UnauthorizedException(INVALID_CREDENTIALS);
+
+    if (this.otpLoginService) {
+      return this.otpLoginService.loginResult(
+        user as LoginAccount,
+        institution,
+        dto.deviceId,
+        user.role === Role.ADMIN ? 'admin_email' : 'code',
+        context,
+      );
+    }
 
     const payload = {
       sub: user.id,

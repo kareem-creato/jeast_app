@@ -17,6 +17,7 @@ import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
 import '../../features/auth/domain/user_role.dart';
 import '../../features/auth/presentation/change_password_screen.dart';
+import '../../features/auth/presentation/login_otp_screen.dart';
 import '../../features/institution/presentation/institution_accounts_screen.dart';
 
 final institutionRouterStateProvider = Provider<GoRouter>((ref) {
@@ -44,6 +45,7 @@ final institutionRouterStateProvider = Provider<GoRouter>((ref) {
         builder: (context, state) =>
             const ChangePasswordScreen(loginPath: '/institution-login'),
       ),
+      GoRoute(path: '/login-otp', builder: (context, state) => const LoginOtpScreen(rolePath: '/institution-home')),
       GoRoute(
         path: '/institution-home',
         builder: (context, state) => const AdminCentralSchedulingScreen(),
@@ -120,8 +122,10 @@ final institutionRouterStateProvider = Provider<GoRouter>((ref) {
             : '/change-password';
       }
 
+      if (authState.otpPending) return state.matchedLocation == '/login-otp' ? null : '/login-otp';
+
       if (!authState.isAuthenticated) {
-        if (!isSplash && !isLogin && !isRegister) {
+        if (!isSplash && !isLogin && !isRegister && state.matchedLocation != '/login-otp') {
           return '/institution-login';
         }
         return null;

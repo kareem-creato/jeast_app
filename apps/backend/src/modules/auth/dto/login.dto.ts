@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength, IsOptional, Matches, IsEnum, MaxLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsString, MinLength, IsOptional, Matches, IsEnum, MaxLength, Length } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PASSWORD_POLICY_REGEX } from '../password-policy';
 import { Role } from '@prisma/client';
@@ -14,6 +14,11 @@ export class LoginDto {
   @IsNotEmpty()
   @MaxLength(64)
   accountCode: string;
+
+  @ApiProperty({ example: 'base64url-encoded-32-byte-device-id' })
+  @IsString()
+  @Length(43, 43)
+  deviceId?: string;
 
   @ApiProperty({ example: 'password123', description: 'User password' })
   @IsString()
@@ -32,6 +37,11 @@ export class InstitutionAdminLoginDto {
   @IsNotEmpty()
   @MaxLength(320)
   email: string;
+
+  @ApiProperty({ example: 'base64url-encoded-32-byte-device-id' })
+  @IsString()
+  @Length(43, 43)
+  deviceId?: string;
 
   @ApiProperty({ example: 'StrongPassword123!' })
   @IsString()

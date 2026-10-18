@@ -69,6 +69,22 @@ export class EmailService {
     }
   }
 
+  async sendLoginOtpEmail(to: string, otp: string, userName: string): Promise<void> {
+    if (!this.transporter) throw new ServiceUnavailableException('خدمة البريد غير مهيأة؛ تعذر إرسال رمز الدخول');
+    const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+    try {
+      await this.transporter.sendMail({
+        from: process.env.SMTP_FROM || 'Jeasr <no-reply@jeasr.edu>',
+        to,
+        subject: 'رمز التحقق لتسجيل الدخول إلى جسر',
+        html: `<div dir="rtl"><p>مرحباً ${escape(userName)}،</p><p>رمز الدخول: <strong>${otp}</strong></p><p>صالح لمدة 10 دقائق ولمرة واحدة.</p></div>`,
+      });
+    } catch {
+      this.logger.error('Login OTP delivery failed.');
+      throw new ServiceUnavailableException('تعذر إرسال رمز الدخول');
+    }
+  }
+
   async sendAccountCredentialsEmail(input: {
     to: string; name: string; username: string; password: string; code: string;
     institution: string; loginUrl: string;

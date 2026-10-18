@@ -4,6 +4,8 @@ import { Test } from '@nestjs/testing';
 import { PrismaClient, Role, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import request from 'supertest';
+import { EmailService } from '../auth/email.service';
+import { randomBytes } from 'node:crypto';
 
 jest.setTimeout(30_000);
 
@@ -23,6 +25,7 @@ if (databaseUrl) assertJeasrTest(databaseUrl);
 enabled('JWT identity integration over HTTP and PostgreSQL', () => {
   let app: INestApplication;
   let prisma: PrismaClient;
+  const deliveredCodes = new Map<string, string>();
 
   beforeAll(async () => {
     process.env.DATABASE_URL = databaseUrl!;
@@ -30,7 +33,11 @@ enabled('JWT identity integration over HTTP and PostgreSQL', () => {
     process.env.LOGIN_EVENT_HASH_SECRET = 'jeasr-test-only-login-event-hmac-secret';
     process.env.LOGIN_MIN_RESPONSE_MS = '1';
     const { AppModule } = jest.requireActual('../../app.module') as typeof import('../../app.module');
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    process.env.OTP_ACCOUNT_SENDS_PER_HOUR = '100';
+    process.env.OTP_IP_SENDS_PER_HOUR = '500';
+    const emailMock = { sendLoginOtpEmail: jest.fn(async (to: string, code: string) => { deliveredCodes.set(to, code); }) };
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(EmailService).useValue(emailMock).compile();
     app = moduleRef.createNestApplication();
     await app.init();
     prisma = new PrismaClient({ datasources: { db: { url: databaseUrl! } } });
@@ -90,12 +97,19 @@ enabled('JWT identity integration over HTTP and PostgreSQL', () => {
     }
 
     for (const fixture of fixtures) {
+      const deviceId = randomBytes(32).toString('base64url');
       const login = fixture.role === Role.ADMIN
-        ? await request(app.getHttpServer()).post('/auth/login/admin').send({ institutionSlug: institution.slug, email: fixture.email, password })
-        : await request(app.getHttpServer()).post('/auth/login').send({ institutionSlug: institution.slug, accountCode: fixture.code, password });
+        ? await request(app.getHttpServer()).post('/auth/login/admin').send({ institutionSlug: institution.slug, email: fixture.email, password, deviceId })
+        : await request(app.getHttpServer()).post('/auth/login').send({ institutionSlug: institution.slug, accountCode: fixture.code, password, deviceId });
       expect(login.status).toBe(201);
-      expect(login.body.accessToken).toEqual(expect.any(String));
-      const authorization = `Bearer ${login.body.accessToken}`;
+      expect(login.body.otpRequired).toBe(true);
+      await request(app.getHttpServer()).get('/users/profile').set('Authorization', `Bearer ${login.body.accessToken}`).expect(403);
+      const verified = await request(app.getHttpServer()).post('/auth/login/verify-otp')
+        .set('Authorization', `Bearer ${login.body.accessToken}`).send({ code: deliveredCodes.get(fixture.email) }).expect(201);
+      expect(verified.body.user.id).toBe(fixture.id);
+      expect(fixture.role === Role.ADMIN ? await prisma.trustedDevice.count({ where: { accountId: fixture.id, revokedAt: null } }) : 0).toBe(0);
+      expect(verified.body.accessToken).toEqual(expect.any(String));
+      const authorization = `Bearer ${verified.body.accessToken}`;
 
       const me = await request(app.getHttpServer()).get('/auth/me').set('Authorization', authorization).expect(200);
       expect(me.body.user.id).toBe(fixture.id);

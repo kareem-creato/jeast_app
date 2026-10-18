@@ -11,6 +11,7 @@ class AuthState {
   final bool isInitialized;
   final bool isAuthenticated;
   final bool mustChangePassword;
+  final bool otpPending;
   final bool isLoading;
   final String? errorMessage;
   final String? token;
@@ -32,6 +33,7 @@ class AuthState {
     this.isInitialized = false,
     required this.isAuthenticated,
     this.mustChangePassword = false,
+    this.otpPending = false,
     this.isLoading = false,
     this.errorMessage,
     this.token,
@@ -75,6 +77,7 @@ class AuthState {
     bool? isInitialized,
     bool? isAuthenticated,
     bool? mustChangePassword,
+    bool? otpPending,
     bool? isLoading,
     String? errorMessage,
     String? token,
@@ -96,6 +99,7 @@ class AuthState {
       isInitialized: isInitialized ?? this.isInitialized,
       isAuthenticated: isAuthenticated ?? this.isAuthenticated,
       mustChangePassword: mustChangePassword ?? this.mustChangePassword,
+      otpPending: otpPending ?? this.otpPending,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: errorMessage,
       token: token ?? this.token,
@@ -135,7 +139,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (session['token'] != null && session['token']!.isNotEmpty) {
         state = AuthState(
           isInitialized: true,
-          isAuthenticated: true,
+          isAuthenticated: session['otpPending'] != 'true',
+          otpPending: session['otpPending'] == 'true',
           mustChangePassword: session['mustChangePassword'] == 'true',
           isLoading: false,
           token: session['token'],
@@ -144,7 +149,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
           role: UserRoleExtension.fromString(session['userRole'] ?? 'STUDENT'),
           institutionSlug: session['institutionSlug'] ?? 'jeasr-demo',
         );
-        refreshProfile();
+        if (session['otpPending'] != 'true') refreshProfile();
       } else {
         state = state.copyWith(isInitialized: true);
       }
@@ -217,12 +222,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
       );
       return false;
     }
+    final deviceId = await _secureStorage.getOrCreateDeviceId();
     return _login(
       path: '/auth/login',
       body: {
         'accountCode': accountCode.trim().toUpperCase(),
         'password': password,
         'institutionSlug': institutionSlug.trim(),
+        'deviceId': deviceId,
       },
       institutionSlug: institutionSlug.trim(),
       identifier: accountCode.trim().toUpperCase(),
@@ -234,12 +241,13 @@ class AuthNotifier extends StateNotifier<AuthState> {
     required String email,
     required String password,
     required String institutionSlug,
-  }) => _login(
+  }) async => _login(
     path: '/auth/login/admin',
     body: {
       'email': email.trim(),
       'password': password,
       'institutionSlug': institutionSlug.trim(),
+      'deviceId': await _secureStorage.getOrCreateDeviceId(),
     },
     institutionSlug: institutionSlug.trim(),
     identifier: email.trim(),
@@ -259,6 +267,27 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final res = await _apiClient.post(path, requiresAuth: false, body: body);
 
       final accessToken = res['accessToken'];
+      if (res['otpRequired'] == true && accessToken != null) {
+        await _secureStorage.saveAuthSession(
+          token: accessToken.toString(),
+          institutionSlug: institutionSlug,
+          userRole: expectedRole.nameCode,
+          userEmail: identifier,
+          otpPending: true,
+        );
+        state = AuthState(
+          isInitialized: true,
+          isAuthenticated: false,
+          otpPending: true,
+          isLoading: false,
+          token: accessToken.toString(),
+          role: expectedRole,
+          institutionSlug: institutionSlug,
+          email: expectedRole == UserRole.admin ? identifier : null,
+          accountCode: expectedRole == UserRole.admin ? null : identifier,
+        );
+        return true;
+      }
       final user = res['user'];
 
       if (accessToken == null || user == null) {
@@ -314,6 +343,40 @@ class AuthNotifier extends StateNotifier<AuthState> {
         isLoading: false,
         errorMessage: authErrorMessage(e),
       );
+      return false;
+    }
+  }
+
+  Future<bool> verifyLoginOtp(String code) async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final result = await _apiClient.post('/auth/login/verify-otp', requiresAuth: true, body: {'code': code.trim()});
+      final user = result['user'];
+      final token = result['accessToken'];
+      if (user is! Map || token == null) throw ApiException('استجابة غير صحيحة من الخادم');
+      final role = UserRoleExtension.fromString(user['role']?.toString() ?? 'STUDENT');
+      final slug = user['institutionSlug']?.toString() ?? state.institutionSlug;
+      await _secureStorage.saveAuthSession(token: token.toString(), institutionSlug: slug,
+        userRole: user['role']?.toString() ?? role.nameCode, userEmail: user['email']?.toString() ?? '',
+        mustChangePassword: result['mustChangePassword'] == true);
+      state = AuthState(isInitialized: true, isAuthenticated: true, mustChangePassword: result['mustChangePassword'] == true,
+        token: token.toString(), email: user['email']?.toString(), accountCode: user['accountCode']?.toString(),
+        userName: user['name']?.toString(), role: role, institutionSlug: slug, emailVerified: user['emailVerified'] == true);
+      return true;
+    } catch (error) {
+      state = state.copyWith(isLoading: false, errorMessage: authErrorMessage(error));
+      return false;
+    }
+  }
+
+  Future<bool> resendLoginOtp() async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      await _apiClient.post('/auth/login/resend-otp', requiresAuth: true);
+      state = state.copyWith(isLoading: false);
+      return true;
+    } catch (error) {
+      state = state.copyWith(isLoading: false, errorMessage: authErrorMessage(error));
       return false;
     }
   }
@@ -468,10 +531,23 @@ class AuthNotifier extends StateNotifier<AuthState> {
           'idToken': idToken,
           'institutionSlug': institutionSlug,
           'role': role.nameCode,
+          'deviceId': await _secureStorage.getOrCreateDeviceId(),
         },
       );
 
       final accessToken = res['accessToken'];
+      if (res['otpRequired'] == true && accessToken != null) {
+        await _secureStorage.saveAuthSession(
+          token: accessToken.toString(), institutionSlug: institutionSlug,
+          userRole: role.nameCode, userEmail: '', otpPending: true,
+        );
+        state = AuthState(
+          isInitialized: true, isAuthenticated: false, otpPending: true,
+          isLoading: false, token: accessToken.toString(), role: role,
+          institutionSlug: institutionSlug,
+        );
+        return true;
+      }
       final user = res['user'];
 
       if (accessToken == null || user == null) {
@@ -774,6 +850,7 @@ class AuthListenable extends ChangeNotifier {
   AuthListenable(Ref ref) {
     ref.listen<AuthState>(authProvider, (previous, next) {
       if (previous?.isAuthenticated != next.isAuthenticated ||
+          previous?.otpPending != next.otpPending ||
           previous?.mustChangePassword != next.mustChangePassword ||
           previous?.isInitialized != next.isInitialized ||
           previous?.role != next.role ||

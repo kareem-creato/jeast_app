@@ -10,6 +10,8 @@ export interface JwtPayload {
   institutionId: string;
   institutionSlug: string;
   tokenVersion?: number;
+  purpose?: string;
+  otpChallengeId?: string;
 }
 
 @Injectable()
@@ -56,6 +58,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       institutionSlug: payload.institutionSlug,
       tokenVersion: account.tokenVersion,
       mustChangePassword: account.mustChangePassword,
+      tokenPurpose: payload.purpose ?? 'access',
+      otpChallengeId: payload.otpChallengeId,
     };
   }
 }

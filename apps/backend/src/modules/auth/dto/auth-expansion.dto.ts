@@ -1,4 +1,4 @@
-import { IsString, IsEmail, IsNotEmpty, IsOptional } from 'class-validator';
+import { IsString, IsEmail, IsNotEmpty, IsOptional, Matches, Length } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 
@@ -21,11 +21,23 @@ export class VerifyOtpDto {
   otp: string;
 }
 
+export class VerifyLoginOtpDto {
+  @ApiProperty({ example: '123456', description: 'رمز الدخول المكون من 6 أرقام' })
+  @IsString()
+  @Matches(/^\d{6}$/)
+  code: string;
+}
+
 export class GoogleAuthDto {
   @ApiProperty({ description: 'Google OAuth ID Token المحصل عليه بعد تسجيل الدخول الحقيقي من Google' })
   @IsString()
   @IsNotEmpty({ message: 'idToken الخاص بجوجل مطلوب' })
   idToken: string;
+
+  @ApiProperty({ example: 'base64url-encoded-32-byte-device-id' })
+  @IsString()
+  @Length(43, 43)
+  deviceId?: string;
 
   @ApiProperty({ example: 'jeasr-demo', description: 'رمز المؤسسة التعليمية' })
   @IsString()

@@ -115,6 +115,8 @@ model Institution {
   accountCodes              AccountCode[]
   loginEvents               LoginEvent[]
   credentialEmailJobs       CredentialEmailJob[]
+  trustedDevices            TrustedDevice[]
+  authOtpChallenges          AuthOtpChallenge[]
 
   facultyDepartments    FacultyDepartment[]
   facultyAcademicLevels FacultyAcademicLevel[]
@@ -244,12 +246,15 @@ model User {
   createdAccountCodes   AccountCode[] @relation("AccountCodeCreator")
   loginEvents           LoginEvent[]
   credentialEmailJobs   CredentialEmailJob[]
+  trustedDevices        TrustedDevice[]
+  authOtpChallenges     AuthOtpChallenge[]
 
   mustChangePassword Boolean @default(false) @map("must_change_password")
   tokenVersion       Int     @default(0) @map("token_version")
 
   @@index([institutionId])
   @@unique([institutionId, username])
+  @@unique([id, institutionId])
   @@index([email])
   @@index([departmentId])
   @@index([academicLevelId])
@@ -335,6 +340,45 @@ model CredentialEmailJob {
   @@index([institutionId, status, updatedAt])
   @@index([accountId, updatedAt])
   @@map("credential_email_jobs")
+}
+
+model TrustedDevice {
+  id            String    @id @default(uuid())
+  accountId     String    @map("account_id")
+  institutionId String    @map("institution_id")
+  deviceIdHash  String    @map("device_id_hash") @db.VarChar(64)
+  lastUsedAt    DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  account     User        @relation(fields: [accountId, institutionId], references: [id, institutionId], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, deviceIdHash])
+  @@index([accountId, institutionId, revokedAt])
+  @@map("trusted_devices")
+}
+
+model AuthOtpChallenge {
+  id            String    @id @default(uuid())
+  accountId     String    @map("account_id")
+  institutionId String    @map("institution_id")
+  otpHash       String    @map("otp_hash") @db.VarChar(64)
+  deviceIdHash  String?   @map("device_id_hash") @db.VarChar(64)
+  loginType     String    @map("login_type") @db.VarChar(16)
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
+  attempts      Int       @default(0)
+  resendCount   Int       @default(0) @map("resend_count")
+  lastSentAt    DateTime  @default(now()) @map("last_sent_at") @db.Timestamptz(6)
+  consumedAt    DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account     User        @relation(fields: [accountId, institutionId], references: [id, institutionId], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, institutionId, createdAt])
+  @@index([expiresAt])
+  @@map("auth_otp_challenges")
 }
 
 model Course {

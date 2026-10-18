@@ -72,19 +72,18 @@ void main() {
     );
 
     test(
-      'uses the account-code endpoint and routes the must-change response state',
+      'sends device ID, requires login OTP, and promotes OTP response to authenticated session',
       () async {
-        api.handler = (path, body, _) async => {
-          'accessToken': 'test-access-token',
-          'mustChangePassword': true,
-          'user': {
-            'id': 'student-1',
-            'name': 'Student',
-            'accountCode': 'ABCDE12345',
-            'role': 'STUDENT',
-            'institutionSlug': 'jeasr-demo',
-          },
-        };
+        api.handler = (path, body, _) async => path == '/auth/login'
+            ? {'otpRequired': true, 'accessToken': 'otp-pending-token'}
+            : {
+                'accessToken': 'test-access-token',
+                'mustChangePassword': true,
+                'user': {
+                  'id': 'student-1', 'name': 'Student', 'accountCode': 'ABCDE12345',
+                  'email': 'student@example.test', 'role': 'STUDENT', 'institutionSlug': 'jeasr-demo',
+                },
+              };
 
         final success = await auth.loginWithAccountCode(
           accountCode: 'abcde12345',
@@ -95,13 +94,18 @@ void main() {
 
         expect(success, isTrue);
         expect(api.calls.single.path, '/auth/login');
-        expect(api.calls.single.body, {
-          'accountCode': 'ABCDE12345',
-          'password': 'InitialPassword123!',
-          'institutionSlug': 'jeasr-demo',
-        });
+        expect(api.calls.single.body['accountCode'], 'ABCDE12345');
+        expect(api.calls.single.body['deviceId'], isA<String>());
+        expect(auth.state.otpPending, isTrue);
+        expect(auth.state.isAuthenticated, isFalse);
+        expect((await storage.getSession())['otpPending'], 'true');
+        expect(await auth.verifyLoginOtp('123456'), isTrue);
+        expect(api.calls.last.path, '/auth/login/verify-otp');
+        expect(api.calls.last.requiresAuth, isTrue);
+        expect(api.calls.last.body['code'], '123456');
         expect(auth.state.mustChangePassword, isTrue);
         expect((await storage.getSession())['mustChangePassword'], 'true');
+        expect(auth.state.otpPending, isFalse);
         expect(
           jsonEncode(await storage.getSession()),
           isNot(contains('InitialPassword123!')),
@@ -110,16 +114,7 @@ void main() {
     );
 
     test('sends admin login to its dedicated email endpoint', () async {
-      api.handler = (_, _, _) async => {
-        'accessToken': 'admin-token',
-        'mustChangePassword': false,
-        'user': {
-          'id': 'admin-1',
-          'email': 'admin@example.test',
-          'role': 'ADMIN',
-          'institutionSlug': 'jeasr-demo',
-        },
-      };
+      api.handler = (_, _, _) async => {'otpRequired': true, 'accessToken': 'admin-otp-token'};
       final success = await auth.loginInstitutionAdmin(
         email: ' Admin@Example.Test ',
         password: 'AdminPassword123!',
@@ -128,6 +123,8 @@ void main() {
       expect(success, isTrue);
       expect(api.calls.single.path, '/auth/login/admin');
       expect(api.calls.single.body['email'], 'Admin@Example.Test');
+      expect(api.calls.single.body['deviceId'], isA<String>());
+      expect(auth.state.otpPending, isTrue);
     });
 
     test('expired session still returns to login when secure-store cleanup fails', () async {

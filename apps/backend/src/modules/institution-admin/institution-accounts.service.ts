@@ -212,6 +212,7 @@ export class InstitutionAccountsService {
       if (resendCount > 5) throw new BadRequestException('تم بلوغ الحد الأقصى لإعادة إرسال بيانات الدخول لهذا الحساب');
       const changed = await tx.user.updateMany({ where: { id: user.id, institutionId: scope.institutionId, role: { in: [Role.FACULTY, Role.STUDENT] } }, data: { passwordHash, mustChangePassword: true, tokenVersion: { increment: 1 } } });
       if (changed.count !== 1) throw new NotFoundException('الحساب غير موجود أو غير تابع لمؤسستك');
+      await tx.trustedDevice.updateMany({ where: { accountId: user.id, institutionId: scope.institutionId, revokedAt: null }, data: { revokedAt: new Date() } });
       await tx.accountAuditLog.create({ data: { institutionId: scope.institutionId, actorId: scope.actorId, targetAccountId: user.id, action: 'CREDENTIALS_RESENT' } });
       const encrypted = this.encryptSecretOrUnavailable(password);
       await tx.credentialEmailJob.updateMany({
@@ -223,6 +224,26 @@ export class InstitutionAccountsService {
     await this.deliverCredentialJob(updated.id, user, institution?.name ?? '', user.accountCode);
     const job = await this.prisma.credentialEmailJob.findUnique({ where: { id: updated.id }, select: { status: true, attemptCount: true, resendCount: true } });
     return { accountId: user.id, emailDelivery: job?.status ?? 'failed', attemptCount: job?.attemptCount ?? 0, resendCount: job?.resendCount ?? resendCount };
+  }
+
+  async updatePersonalEmailAndResend(accountId: string, email: string, password: string, actor: AuthenticatedTenantActor) {
+    const scope = this.requireInstitutionAdmin(actor);
+    const normalizedEmail = email.trim().toLowerCase();
+    const passwordHash = await this.hashPassword(password);
+    const user = await this.prisma.user.findFirst({ where: this.scopedWhere(scope.institutionId, { id: accountId, role: { in: [Role.STUDENT, Role.FACULTY] } }), select: { id: true, name: true, username: true, accountCode: true } });
+    if (!user || !user.accountCode) throw new NotFoundException('الحساب غير موجود أو غير تابع لمؤسستك');
+    const institution = await this.prisma.institution.findUnique({ where: { id: scope.institutionId }, select: { name: true } });
+    const created = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.updateMany({ where: { id: user.id, institutionId: scope.institutionId, role: { in: [Role.STUDENT, Role.FACULTY] } }, data: { email: normalizedEmail, passwordHash, mustChangePassword: true, tokenVersion: { increment: 1 }, emailVerified: false } });
+      if (updated.count !== 1) throw new NotFoundException('الحساب غير موجود أو غير تابع لمؤسستك');
+      await tx.trustedDevice.updateMany({ where: { accountId: user.id, institutionId: scope.institutionId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.accountAuditLog.create({ data: { institutionId: scope.institutionId, actorId: scope.actorId, targetAccountId: user.id, action: 'PERSONAL_EMAIL_UPDATED' } });
+      await tx.credentialEmailJob.updateMany({ where: { accountId: user.id, institutionId: scope.institutionId, encryptedSecret: { not: '' } }, data: { encryptedSecret: '', iv: '', authTag: '', status: 'failed', lastError: 'superseded' } });
+      return tx.credentialEmailJob.create({ data: { accountId: user.id, institutionId: scope.institutionId, recipient: normalizedEmail, resendCount: 0, ...this.encryptSecretOrUnavailable(password) } });
+    });
+    await this.deliverCredentialJob(created.id, { ...user, email: normalizedEmail, username: user.username }, institution?.name ?? '', user.accountCode);
+    const job = await this.prisma.credentialEmailJob.findUnique({ where: { id: created.id }, select: { status: true } });
+    return { accountId: user.id, emailDelivery: job?.status ?? 'failed' };
   }
 
   async importAccountsCsv(csv: string, kind: 'students' | 'faculty', confirmDuplicateNames: boolean, actor: AuthenticatedTenantActor) {
