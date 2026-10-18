@@ -1,4 +1,17 @@
-export const OMNIROUTE_GEMINI_MODEL = 'Gemini 3.3';
+import { Logger } from '@nestjs/common';
+
+const logger = new Logger('OmniRouteClient');
+
+/** Returns the explicitly configured upstream model; there is deliberately no fallback. */
+export function getOmniRouteModel(): string {
+  const model = process.env.OMNIROUTE_MODEL?.trim();
+  if (!model || model.startsWith('replace-')) {
+    throw new Error(
+      'OMNIROUTE_MODEL is required. Set it to a model identifier available in the OmniRoute catalog.',
+    );
+  }
+  return model;
+}
 
 export type OmniRouteMessage = {
   role: 'system' | 'user' | 'assistant';
@@ -9,7 +22,9 @@ export type OmniRouteMessage = {
 export async function callOmniRouteChatCompletion(
   messages: OmniRouteMessage[],
 ): Promise<string> {
-  const baseUrl = process.env.AI_GATEWAY_URL || 'https://ai-gateway.jeasr.internal/v1';
+  const model = getOmniRouteModel();
+  const baseUrl =
+    process.env.AI_GATEWAY_URL || 'https://ai-gateway.jeasr.internal/v1';
   const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const apiKey = process.env.OMNIROUTE_API_KEY;
 
@@ -20,7 +35,7 @@ export async function callOmniRouteChatCompletion(
       'Content-Type': 'application/json',
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
-    body: JSON.stringify({ model: OMNIROUTE_GEMINI_MODEL, messages }),
+    body: JSON.stringify({ model, messages }),
     signal: AbortSignal.timeout(60_000),
   });
 
@@ -29,6 +44,12 @@ export async function callOmniRouteChatCompletion(
   }
 
   const result: any = await response.json();
+  const usage = result?.usage;
+  const inputTokens = usage?.prompt_tokens ?? usage?.input_tokens;
+  const outputTokens = usage?.completion_tokens ?? usage?.output_tokens;
+  logger.log(
+    `usage input_tokens=${Number.isFinite(inputTokens) ? inputTokens : 'unknown'} output_tokens=${Number.isFinite(outputTokens) ? outputTokens : 'unknown'}`,
+  );
   const content = result?.choices?.[0]?.message?.content;
   if (typeof content !== 'string' || !content.trim()) {
     throw new Error('OmniRoute response did not contain assistant text');

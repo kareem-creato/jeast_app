@@ -18,7 +18,7 @@ export class ReportsController {
   @Roles(Role.ADMIN)
   @ApiOperation({
     summary: 'تقرير حالة الدفعة الأكاديمية بضغطة زر (One-Click Cohort Status Report)',
-    description: 'يسمح لمسؤول المؤسسة التعليمية فقط بإنشاء تقرير شامل عن دفعة أكاديمية محددة بناءً على بيانات قاعدة البيانات المباشرة والتحليل الذكي عبر بوابة OmniRoute (Gemini 3.3).',
+    description: 'يسمح لمسؤول المؤسسة التعليمية فقط بإنشاء تقرير شامل عن دفعة أكاديمية محددة بناءً على بيانات قاعدة البيانات المباشرة والتحليل الذكي عبر بوابة OmniRoute بالنموذج المحدد في OMNIROUTE_MODEL.',
   })
   @ApiResponse({
     status: 200,

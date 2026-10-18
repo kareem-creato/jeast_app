@@ -145,7 +145,7 @@ class _LearningIdentityScreenState extends ConsumerState<LearningIdentityScreen>
           ),
           const SizedBox(height: 8),
           const Text(
-            'تحليل تاريخي ومباشر لسجلك الأكاديمي، درجاتك الموزونة، نسبة حضورك، وتفاعلاتك الموثوقة الصادرة مباشرة من قاعدة البيانات وتوصيات Google Gemini 3.3.',
+            'تحليل تاريخي ومباشر لسجلك الأكاديمي، درجاتك الموزونة، نسبة حضورك، وتفاعلاتك الموثوقة الصادرة مباشرة من قاعدة البيانات وتوصيات الذكاء الاصطناعي عبر بوابة المؤسسة.',
             style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.5),
           ),
           const SizedBox(height: 12),

@@ -156,7 +156,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'OmniRoute Gateway: Medium Sensitivity (Gemini 3.3)',
+                    'OmniRoute Gateway: Medium Sensitivity',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primaryDark),
                   ),
                 ),

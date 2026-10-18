@@ -3,13 +3,13 @@ import { PrismaService } from '../../core/database/prisma.service';
 import { GenerateCohortReportDto } from './dto/cohort-report.dto';
 import {
   callOmniRouteChatCompletion,
-  OMNIROUTE_GEMINI_MODEL,
+  getOmniRouteModel,
   OmniRouteMessage,
   parseOmniRouteJson,
 } from '../../core/ai/omniroute.client';
 
-// CRITICAL REQUIREMENT: Single Immutable Upstream AI Model Identifier for Feature 7
-export { OMNIROUTE_GEMINI_MODEL } from '../../core/ai/omniroute.client';
+// A single explicitly configured upstream model is used without fallback.
+export { getOmniRouteModel } from '../../core/ai/omniroute.client';
 
 export interface CohortStatusReportSnapshot {
   metadata: {
@@ -450,7 +450,7 @@ export class ReportsService {
   }
 
   /**
-   * Execute OmniRoute with the configured Gemini 3.3 model ID
+   * Execute OmniRoute with the configured model ID
    * NO FALLBACK POLICY: If AI fails, return basic report with AI unavailable note.
    */
   private async callOmniRouteGemini(snapshotData: any) {
@@ -473,7 +473,7 @@ executiveSummary (string), strengths (array of strings), weaknesses (array of st
           },
       ];
 
-      this.logger.log(`Invoking OmniRoute with verified single model: ${OMNIROUTE_GEMINI_MODEL}`);
+      this.logger.log(`Invoking OmniRoute with configured model: ${getOmniRouteModel()}`);
       const content = await callOmniRouteChatCompletion(messages);
       const analysis = parseOmniRouteJson(content);
       if (
@@ -488,7 +488,7 @@ executiveSummary (string), strengths (array of strings), weaknesses (array of st
         throw new Error('OmniRoute report response did not match the required structure');
       }
       return {
-        modelUsed: OMNIROUTE_GEMINI_MODEL,
+        modelUsed: getOmniRouteModel(),
         isAvailable: true,
         executiveSummary: analysis.executiveSummary,
         strengths: analysis.strengths,
@@ -499,10 +499,10 @@ executiveSummary (string), strengths (array of strings), weaknesses (array of st
         recommendations: analysis.recommendations,
       };
     } catch (error) {
-      this.logger.error(`OmniRoute call failed for model ${OMNIROUTE_GEMINI_MODEL}: ${error.message}`);
+      this.logger.error(`OmniRoute call failed for model ${getOmniRouteModel()}: ${error.message}`);
       // ABSOLUTE NO FALLBACK MODEL POLICY: Return clear error status without switching models
       return {
-        modelUsed: OMNIROUTE_GEMINI_MODEL,
+        modelUsed: getOmniRouteModel(),
         isAvailable: false,
         executiveSummary: 'تعذر إجراء التحليل الذكي التلقائي للتقرير حالياً عبر بوابة OmniRoute.',
         strengths: ['بيانات الإحصائيات الأكاديمية متاحة ودقيقة من قاعدة البيانات المباشرة'],

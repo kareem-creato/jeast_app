@@ -19,14 +19,14 @@
 Unlike traditional learning management systems (LMS) that function merely as content repositories, JEASR operates as an **active academic intelligence layer**:
 - For **Institution Administrators**: It provides institutional governance, department/level management, automated lecture conflict resolution, faculty onboarding approvals, multi-tenant cohort analytics, and one-click PDF status reports.
 - For **Faculty Members**: It provides an instructional cockpit featuring weekly timetable schedules, course syllabi, lecture lifecycle controls, assignment grading, verifiable attendance tracking (dynamic QR, short-lived OTP, and campus Wi-Fi validation), and course document repositories.
-- For **Students**: It provides an individualized academic hub featuring real-time academic progress tracking, course enrollment, dynamic lecture check-in, an institutional RAG-powered knowledge search, and the proprietary **Individual Learning Identity** engine powered by Gemini 3.3.
+- For **Students**: It provides an individualized academic hub featuring real-time academic progress tracking, course enrollment, dynamic lecture check-in, an institutional RAG-powered knowledge search, and the proprietary **Individual Learning Identity** engine powered by OMNIROUTE_MODEL.
 
 ### 1.2 System Architecture Overview
 The platform follows a modern **Clean Architecture & Domain-Driven Design (DDD)** pattern structured across a unified monorepo:
 1. **Frontend Tier (Flutter 3.41.7 / Dart 3.11.5)**: A single multi-target codebase compiled into three strictly segregated application bundles (`main_student.dart`, `main_faculty.dart`, `main_institution.dart`) sharing an official design system, cryptographic secure storage, and a robust Riverpod state container.
 2. **Backend Gateway & API Tier (NestJS 11.0.1 / TypeScript 5.7.3)**: A high-throughput RESTful backend organized into 14 decoupled feature modules, enforcing strict Role-Based Access Control (RBAC) and automated tenant isolation via Node.js `AsyncLocalStorage` and extended Prisma client queries.
 3. **Data Persistence Tier (PostgreSQL 16 + pgvector)**: A unified relational database partitioned by institutional tenant keys, featuring pgvector for 384-dimensional dense semantic embeddings and strict foreign-key referential integrity.
-4. **AI & RAG Intelligence Gateway (OmniRoute / Gemini 3.3)**: A dedicated enterprise gateway routing AI requests exclusively to `Gemini 3.3` under an absolute zero-fallback policy with comprehensive prompt-injection guards and student privacy boundaries.
+4. **AI & RAG Intelligence Gateway (OmniRoute / OMNIROUTE_MODEL)**: A dedicated enterprise gateway routing AI requests exclusively to `OMNIROUTE_MODEL` under an absolute zero-fallback policy with comprehensive prompt-injection guards and student privacy boundaries.
 
 ```mermaid
 graph TD
@@ -61,7 +61,7 @@ graph TD
 
     subgraph External_Layer ["External Cloud Services"]
         OmniRouteGW["OmniRoute AI Gateway<br/>(https://ai-gateway.jeasr.internal/v1)"]
-        GeminiModel["Gemini 3.3<br/>(Immutable Model ID)"]
+        OmniRouteModel["OMNIROUTE_MODEL<br/>(Required configured model ID)"]
         SmtpServer["SMTP Mailer<br/>(Nodemailer OTP Relay)"]
         GoogleOAuth["Google Identity Services<br/>(OAuth Token Verification)"]
     end
@@ -172,7 +172,7 @@ JEASR is organized as a unified, single-repository monorepo containing two prima
 | **Google Auth API** | `google-auth-library` | `^11.0.2` | `apps/backend/package.json` |
 | **Reactive Streams** | `rxjs` | `^7.8.1` | `apps/backend/package.json` |
 | **AI Gateway** | OmniRoute Internal Gateway | Custom HTTP | `ai.service.ts` & `learning-identity.service.ts` |
-| **AI LLM Model** | Gemini 3.3 (OmniRoute model ID) | `Gemini 3.3` | Configured OmniRoute identifier |
+| **AI LLM Model** | `OMNIROUTE_MODEL` (required; exact identifier from the deployed OmniRoute catalog) | `OMNIROUTE_MODEL` | Configured OmniRoute identifier; no fallback |
 | **Backend Testing** | Jest & ts-jest | `^30.0.0` / `^29.2.5` | `apps/backend/package.json` |
 | **Mobile Testing** | `flutter_test` | SDK Flutter | `apps/mobile/pubspec.yaml` |
 
@@ -1511,11 +1511,11 @@ erDiagram
 ### 17.1 Exclusive AI Gateway: OmniRoute
 JEASR connects to artificial intelligence services exclusively through an enterprise gateway proxy known as **OmniRoute**:
 - **Gateway Endpoint**: `https://ai-gateway.jeasr.internal/v1` (Configurable via `AI_GATEWAY_URL`).
-- **Target Model Identifier**: `Gemini 3.3` (OmniRoute identifier supplied for this deployment).
+- **Target Model Identifier**: `OMNIROUTE_MODEL` (OmniRoute identifier supplied for this deployment).
 
 ### 17.2 Absolute Zero-Fallback Policy
 A non-negotiable architectural invariant of JEASR is the **Zero-Fallback Rule**:
-- **No Third-Party Fallbacks**: If OmniRoute or Google Gemini 3.3 encounters rate-limits, gateway downtime, or network failures, the backend is strictly prohibited from failing over to alternative models (such as DeepSeek, GPT-4o, Claude, or generic "auto" aliases).
+- **No Third-Party Fallbacks**: If OmniRoute or the configured OmniRoute model encounters rate-limits, gateway downtime, or network failures, the backend is strictly prohibited from failing over to alternative models (such as DeepSeek, GPT-4o, Claude, or generic "auto" aliases).
 - **Graceful Deterministic Degradation**: In the event of an AI failure, services like `LearningIdentityService` and `ReportsService` immediately catch the exception, log the diagnostic context, and return authoritative, verified database statistics with flag `isAvailable: false` rather than hallucinating unstructured narratives.
 
 ```mermaid
@@ -1525,16 +1525,16 @@ sequenceDiagram
     participant Nest as NestJS Backend
     participant DB as PostgreSQL (True Records)
     participant GW as OmniRoute AI Gateway
-    participant Gemini as Gemini 3.3
+    participant Model as configured model
 
     Student->>Nest: POST /learning-identity/analyze
     Nest->>DB: Fetch exact GPA, Attendance records, Submissions
     DB-->>Nest: Return Authoritative Student Data
     Nest->>Nest: Construct Sanitized Grounded Prompt
     alt OmniRoute Gateway Healthy
-        Nest->>GW: POST /v1/chat/completions (model: Gemini 3.3)
-        GW->>Gemini: Forward Inference Request
-        Gemini-->>GW: Return Structured JSON Insights
+        Nest->>GW: POST /v1/chat/completions (model: OMNIROUTE_MODEL)
+        GW->>Model: Forward Inference Request
+        Model-->>GW: Return Structured JSON Insights
         GW-->>Nest: 200 OK
         Nest->>DB: Save LearningIdentitySnapshot
         Nest-->>Student: Return Complete AI Learning Identity
@@ -1572,7 +1572,7 @@ PostgreSQL pgvector (DocumentChunk table with cosine index)
 Semantic Query Search (Cosine Similarity dot-product)
        │
        ▼
-Prompt Injection into Gemini 3.3 Context
+Prompt Injection into OMNIROUTE_MODEL Context
 ```
 
 ### 18.2 Ingestion & Vector Search Specifications
@@ -1625,7 +1625,7 @@ Prompt Injection into Gemini 3.3 Context
 - **Frontend**: `LearningIdentityScreen`.
 - **Backend**: `LearningIdentityModule` (`POST /learning-identity/analyze`, `GET /learning-identity/history`).
 - **Database**: `LearningIdentitySnapshot`, `Grade`, `AttendanceRecord`.
-- **AI Model**: `Gemini 3.3`.
+- **AI Model**: `OMNIROUTE_MODEL`.
 - **Key Behavior**: Evaluates student attendance records, quiz grades, and assignment deliverables to synthesize an objective profile of academic strengths, areas for growth, and actionable recommendations.
 
 ### 19.6 Feature 6 — Feature 7: One-Click Cohort Status Report (PDF)
@@ -1796,6 +1796,7 @@ JEASR configurations are governed by `apps/backend/.env` with a corresponding `a
 | **`JWT_SECRET`** | **YES** | `jeasr_super_secure_jwt_secret_key_2026` | Signing & verifying JWT auth tokens | **Critical Secret** |
 | **`AI_GATEWAY_URL`** | **YES** | `https://ai-gateway.jeasr.internal/v1` | OmniRoute AI proxy endpoint | Internal Network URL |
 | **`OMNIROUTE_API_KEY`** | NO | Bearer token supplied by the OmniRoute administrator | Optional gateway authentication | **Critical Secret** |
+| **`OMNIROUTE_MODEL`** | **YES** | Exact identifier from the deployed OmniRoute model catalog | Single upstream model; no fallback | Public Configuration |
 | **`PORT`** | NO | `3000` | HTTP server port for NestJS backend | Public Configuration |
 | **`SMTP_HOST`** | NO | `smtp.gmail.com` | Nodemailer email OTP relay server | Service Configuration |
 | **`SMTP_PORT`** | NO | `587` | SMTP TLS/STARTTLS network port | Service Configuration |
@@ -1953,7 +1954,7 @@ flutter build apk -t lib/main_student.dart --release
 | **Multi-Tenancy** | **PASS** | `AsyncLocalStorage` context + Prisma `$extends` auto-filtering | None |
 | **Authentication** | **PASS** | JWT Bearer, bcryptjs, OTP Nodemailer, Google OAuth verified | Invite activation flow for students |
 | **Authorization / RBAC** | **PASS** | `RolesGuard` + `AiAssistantPrivacyGuard` enforced across all routes | None |
-| **AI Gateway Integration**| **PASS** | OmniRoute proxy to `Gemini 3.3` (zero fallback) | None |
+| **AI Gateway Integration**| **PASS** | OmniRoute proxy to `OMNIROUTE_MODEL` (zero fallback) | None |
 | **RAG Knowledge Base** | **PASS** | 500-char chunking, 384D dense vectors, cosine search | Native PDF parsing pipeline |
 | **Feature 7 (Cohort PDF)**| **PASS** | Complete backend calculation engine + Flutter PDF viewer/share | None |
 | **Feature 8 (Learning ID)**| **PASS** | Historical snapshots, Strengths/Weaknesses analytics | None |
@@ -1985,7 +1986,7 @@ Every software engineer and automated agent contributing to JEASR must adhere st
 7. **Never bypass existing RBAC guards**: Every endpoint must be guarded by `JwtAuthGuard` and `RolesGuard` unless explicitly intended as a public route.
 8. **Never access database directly from Flutter**: Flutter clients communicate strictly with the NestJS REST API.
 9. **Never introduce mock data into production workflows**: Database queries must retrieve real records. Demo fixtures belong strictly in isolated test suites.
-10. **Never alter the verified AI model identifier**: Model ID `Gemini 3.3` is immutable across all AI modules (Reports, Learning Identity, AI Assistant).
+10. **Always use the identifier from required `OMNIROUTE_MODEL` across all AI modules (Reports, Learning Identity, AI Assistant).**
 11. **Never add fallback LLM providers (Zero-Fallback Policy)**: In the event of AI gateway failure, return authoritative database statistics cleanly with `isAvailable: false`. No DeepSeek, GPT, Claude, or auto fallbacks.
 12. **Never violate student AI privacy**: Student AI prompts and chat sessions are strictly private. `AiAssistantPrivacyGuard` must never be removed or weakened.
 13. **Never alter design system tokens locally**: Colors, typography, and card styles must be consumed from `lib/packages/design_system/`.
@@ -2094,7 +2095,7 @@ This technical document reflects the **exact, verified state of the JEASR reposi
 - **Strict Role Isolation**: Three distinct application entry points (`main_student.dart`, `main_faculty.dart`, `main_institution.dart`) communicating through a single, secure API client.
 - **Audited API Inventory**: **89 fully verified endpoints** across 17 controllers, backed by 45 validated DTO classes.
 - **Enterprise Multi-Tenancy**: Built directly into Node.js `AsyncLocalStorage` and extended Prisma queries, preventing cross-tenant leakage at the ORM layer.
-- **Deterministic AI Architecture**: Powered exclusively by `Gemini 3.3` through the OmniRoute gateway under an absolute zero-fallback policy with complete student privacy isolation.
+- **Deterministic AI Architecture**: Powered exclusively by `OMNIROUTE_MODEL` through the OmniRoute gateway under an absolute zero-fallback policy with complete student privacy isolation.
 - **100% Passing Test Suite**: 51/51 Jest backend tests passing, 33/33 Flutter tests passing, and 0 compiler/analyzer errors.
 
 *Document Prepared By: Lead Software Architect & Technical Documentation Engineer*  

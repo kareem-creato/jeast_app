@@ -60,7 +60,6 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
               ? 'أهلاً بك في مساعد جسور. سأجيب بالاستناد إلى ملفات PDF المعتمدة لمؤسستك فقط.'
               : 'تم اختيار مقطع من ملف المؤسسة. اطرح سؤالك وسأطلب من الخادم التحقق من المصدر والإجابة منه.',
           timestamp: DateTime.now().toIso8601String(),
-          modelCombo: 'Gemini 3.3',
         ),
       ]);
     }
@@ -110,7 +109,7 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
       sender: 'ai',
       text: answer,
       timestamp: DateTime.now().toIso8601String(),
-      modelCombo: response['modelCombo']?.toString() ?? 'مصادر المؤسسة المعتمدة',
+      modelCombo: response['modelCombo']?.toString(),
       isRefused: response['refused'] == true,
       docTitle: response['docTitle']?.toString(),
       );

@@ -6,7 +6,7 @@ import { Role } from '@prisma/client';
 import { DepartmentsService } from '../../modules/academic-structure/departments.service';
 import { AcademicLevelsService } from '../../modules/academic-structure/academic-levels.service';
 import { InstitutionAdminService } from '../../modules/institution-admin/institution-admin.service';
-import { ReportsService, OMNIROUTE_GEMINI_MODEL } from '../../modules/reports/reports.service';
+import { ReportsService, getOmniRouteModel } from '../../modules/reports/reports.service';
 
 describe('Multi-Tenancy Security & Data Isolation Tests', () => {
   describe('TenantContextService & AsyncLocalStorage Isolation', () => {
@@ -148,11 +148,14 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('should strictly use single verified Gemini 3.3 model identifier (Gemini 3.3) with NO fallback policy', () => {
-      expect(OMNIROUTE_GEMINI_MODEL).toBe('Gemini 3.3');
-      expect(OMNIROUTE_GEMINI_MODEL).not.toContain('deepseek');
-      expect(OMNIROUTE_GEMINI_MODEL).not.toContain('auto');
-      expect(OMNIROUTE_GEMINI_MODEL).not.toContain('default');
+    it('reads the explicit OMNIROUTE_MODEL and does not substitute a fallback', () => {
+      const originalModel = process.env.OMNIROUTE_MODEL;
+      process.env.OMNIROUTE_MODEL = 'test/multi-tenancy-model';
+      expect(getOmniRouteModel()).toBe('test/multi-tenancy-model');
+      delete process.env.OMNIROUTE_MODEL;
+      expect(() => getOmniRouteModel()).toThrow(/OMNIROUTE_MODEL is required/);
+      if (originalModel === undefined) delete process.env.OMNIROUTE_MODEL;
+      else process.env.OMNIROUTE_MODEL = originalModel;
     });
   });
 

@@ -4,10 +4,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AiAssistantService } from './ai-assistant.service';
-import { callOmniRouteChatCompletion } from '../../core/ai/omniroute.client';
+import {
+  callOmniRouteChatCompletion,
+  getOmniRouteModel,
+} from '../../core/ai/omniroute.client';
 
 jest.mock('../../core/ai/omniroute.client', () => ({
   callOmniRouteChatCompletion: jest.fn(),
+  getOmniRouteModel: jest.fn(),
 }));
 
 describe('AiAssistantService privacy and selected PDF sources', () => {
@@ -44,6 +48,7 @@ describe('AiAssistantService privacy and selected PDF sources', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (getOmniRouteModel as jest.Mock).mockReturnValue('test/assistant-model');
     (callOmniRouteChatCompletion as jest.Mock).mockResolvedValue(
       'The library closes at 8 PM.',
     );
@@ -83,6 +88,7 @@ describe('AiAssistantService privacy and selected PDF sources', () => {
     );
     expect(callOmniRouteChatCompletion).toHaveBeenCalledTimes(1);
     expect(result.answer).toContain('The library closes at 8 PM.');
+    expect(result.modelCombo).toBe('test/assistant-model');
     expect(result.citations).toHaveLength(1);
     expect(prisma.chatMessage.create).toHaveBeenCalledTimes(2);
     expect(prisma.chatMessage.create).toHaveBeenNthCalledWith(1, {

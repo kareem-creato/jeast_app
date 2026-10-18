@@ -44,7 +44,7 @@
 2. **Never trust institutionId from client**: Never trust `institutionId` provided in request body, query params, or URL if it can be extracted from JWT.
 3. **Never trust studentId from STUDENT client**: Students can ONLY analyze/view their own identity extracted from `req.user.userId`.
 4. **Never call AI directly from Flutter**: Flutter clients MUST route through NestJS Backend -> OmniRoute.
-5. **Never change the fixed AI model**: Model ID `Gemini 3.3` is immutable across all AI modules (Reports, Learning Identity, AI Assistant).
+5. **Use only the configured AI model**: Read the exact identifier from required `OMNIROUTE_MODEL` across all AI modules (Reports, Learning Identity, AI Assistant); never add a fallback.
 6. **Never introduce model fallback**: If OmniRoute AI gateway fails, return database authoritative statistics cleanly (`isAvailable: false`) without calling fallback models (no DeepSeek, GPT, Claude, auto, or fallback).
 7. **Never introduce production mock data**: Database queries must retrieve real PostgreSQL data. Test fixtures belong strictly in test files.
 8. **Never expose secrets to Flutter**: Secrets, API keys, password hashes, and JWT tokens must remain strictly server-side.
@@ -59,7 +59,7 @@
 - **الـ Endpoints**:
   - `POST /learning-identity/analyze` (محمي بـ `JwtAuthGuard` و `RolesGuard` للـ `STUDENT` و `ADMIN`).
   - `GET /learning-identity/history` (استرجاع السجل التاريخي للقطات الهوية `LearningIdentitySnapshot`).
-- **المُعرّف المعتمد للذكاء الاصطناعي**: `Gemini 3.3`.
+- **معرّف الذكاء الاصطناعي**: القيمة الإلزامية `OMNIROUTE_MODEL` من كتالوج مثيل OmniRoute المستخدم.
 
 ---
 
@@ -97,7 +97,7 @@ jeasr/
 │       │   ├── modules/
 │       │   │   ├── auth/              # وحدة المصادقة وأدوار RBAC ومسارات التسجيل الثلاثة
 │       │   │   ├── learning-identity/ # وحدة الهوية التعليمية الفردية وتخزين اللقطات التاريخية
-│       │   │   ├── reports/           # وحدة تقارير الدفعات والتحليل الذكي عبر Gemini 3.3
+│       │   │   ├── reports/           # وحدة تقارير الدفعات والتحليل الذكي عبر OMNIROUTE_MODEL
 │       │   │   ├── academic-structure/# وحدة إدارة الأقسام والسنوات والمستويات الأكاديمية
 │       │   │   └── institution-admin/ # وحدة حوكمة المؤسسة وموافقات وتكليفات الدكاترة ونقل الطلاب
 │       │   └── main.ts

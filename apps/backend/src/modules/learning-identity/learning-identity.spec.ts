@@ -1,4 +1,4 @@
-import { LearningIdentityService, OMNIROUTE_GEMINI_MODEL } from './learning-identity.service';
+import { LearningIdentityService, getOmniRouteModel } from './learning-identity.service';
 import { ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Role } from '@prisma/client';
 
@@ -11,6 +11,7 @@ describe('Feature 8 — Individual Learning Identity Comprehensive 30-Case Test 
   );
 
   beforeEach(() => {
+    process.env.OMNIROUTE_MODEL = 'test/learning-identity-model';
     delete process.env.SIMULATE_AI_FAILURE;
     jest.spyOn(global, 'fetch').mockImplementation(async () => gatewayResponse(JSON.stringify({
       strengths: ['نقطة قوة من تحليل النموذج'],
@@ -44,6 +45,7 @@ describe('Feature 8 — Individual Learning Identity Comprehensive 30-Case Test 
 
   afterEach(() => {
     delete process.env.SIMULATE_AI_FAILURE;
+    delete process.env.OMNIROUTE_MODEL;
     jest.restoreAllMocks();
   });
 
@@ -61,7 +63,7 @@ describe('Feature 8 — Individual Learning Identity Comprehensive 30-Case Test 
 
     const result = await service.analyzeStudentLearningIdentity({}, stdUser);
     expect(result.studentId).toBe('std_alpha_101');
-    expect(result.modelUsed).toBe('Gemini 3.3');
+    expect(result.modelUsed).toBe('test/learning-identity-model');
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(result.metricsSummary.weightedGradeAveragePercentage).toBe(85);
     expect(result.metricsSummary.attendancePercentage).toBe(100);
@@ -301,10 +303,10 @@ describe('Feature 8 — Individual Learning Identity Comprehensive 30-Case Test 
   });
 
   // Model & Fallback Policy Assertions
-  it('Model Assertion: Should strictly enforce single model Gemini 3.3', () => {
-    expect(OMNIROUTE_GEMINI_MODEL).toBe('Gemini 3.3');
-    expect(OMNIROUTE_GEMINI_MODEL).not.toContain('deepseek');
-    expect(OMNIROUTE_GEMINI_MODEL).not.toContain('auto');
-    expect(OMNIROUTE_GEMINI_MODEL).not.toContain('fallback');
+  it('uses OMNIROUTE_MODEL and fails clearly instead of falling back when it is missing', () => {
+    process.env.OMNIROUTE_MODEL = 'tenant-configured/model-identifier';
+    expect(getOmniRouteModel()).toBe('tenant-configured/model-identifier');
+    delete process.env.OMNIROUTE_MODEL;
+    expect(() => getOmniRouteModel()).toThrow(/OMNIROUTE_MODEL is required/);
   });
 });

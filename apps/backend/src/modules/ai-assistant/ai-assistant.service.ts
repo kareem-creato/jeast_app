@@ -12,7 +12,10 @@ import { KnowledgeBaseService } from '../knowledge-base/knowledge-base.service';
 import { AskQuestionDto, CreateSessionDto } from './dto/ai-assistant.dto';
 import { Observable, defer, from, timer } from 'rxjs';
 import { concatMap, map } from 'rxjs/operators';
-import { callOmniRouteChatCompletion } from '../../core/ai/omniroute.client';
+import {
+  callOmniRouteChatCompletion,
+  getOmniRouteModel,
+} from '../../core/ai/omniroute.client';
 import { getKnowledgeBaseLimits } from '../knowledge-base/knowledge-base.limits';
 
 @Injectable()
@@ -25,7 +28,7 @@ export class AiAssistantService {
   ) {}
 
   /**
-   * OmniRoute AI Gateway Client (Single Gemini 3.3 model)
+   * OmniRoute AI Gateway Client (single explicitly configured model)
    */
   private async callOmniRouteGateway(
     prompt: string,
@@ -187,7 +190,7 @@ export class AiAssistantService {
       ragContext,
       answer: generatedAnswer,
       refused: false,
-      modelCombo: 'Gemini 3.3',
+      modelCombo: getOmniRouteModel(),
       citations: sources.map((item, index) => ({
         index: index + 1,
         documentId: item.documentId,

@@ -3,9 +3,9 @@ import { PrismaService } from '../../core/database/prisma.service';
 import { AnalyzeLearningIdentityDto } from './dto/learning-identity.dto';
 import { callOmniRouteChatCompletion, parseOmniRouteJson } from '../../core/ai/omniroute.client';
 
-// CRITICAL REQUIREMENT: Single Immutable Upstream AI Model Identifier
-export { OMNIROUTE_GEMINI_MODEL } from '../../core/ai/omniroute.client';
-import { OMNIROUTE_GEMINI_MODEL } from '../../core/ai/omniroute.client';
+// A single explicitly configured upstream model is used without fallback.
+export { getOmniRouteModel } from '../../core/ai/omniroute.client';
+import { getOmniRouteModel } from '../../core/ai/omniroute.client';
 
 export interface StructuredLearningIdentityResult {
   snapshotId: string;
@@ -147,7 +147,7 @@ export class LearningIdentityService {
       },
     };
 
-    // 6. Execute OmniRoute with the configured Gemini 3.3 model ID - NO SHARED CACHE
+    // 6. Execute OmniRoute with the configured model ID - NO SHARED CACHE
     const aiResult = await this.callOmniRouteGemini(sanitizedPayload);
 
     // 7. Persist Snapshot to Database
@@ -155,7 +155,7 @@ export class LearningIdentityService {
       data: {
         studentId: student.id,
         institutionId: authenticatedInstitutionId,
-        modelUsed: OMNIROUTE_GEMINI_MODEL,
+        modelUsed: getOmniRouteModel(),
         strengths: aiResult.strengths,
         weaknesses: aiResult.weaknesses,
         recurringPatterns: aiResult.recurringPatterns,
@@ -169,7 +169,7 @@ export class LearningIdentityService {
       studentId: student.id,
       studentName: student.name,
       institutionId: authenticatedInstitutionId,
-      modelUsed: OMNIROUTE_GEMINI_MODEL,
+      modelUsed: getOmniRouteModel(),
       analyzedAt: snapshot.createdAt.toISOString(),
       strengths: snapshot.strengths,
       weaknesses: snapshot.weaknesses,
@@ -218,12 +218,12 @@ export class LearningIdentityService {
   }
 
   /**
-   * OmniRoute Single Upstream Model Call (configured Gemini 3.3 model ID)
+   * OmniRoute single upstream model call (configured model ID)
    * ABSOLUTE NO FALLBACK MODEL POLICY
    */
   private async callOmniRouteGemini(payload: any) {
     try {
-      this.logger.log(`Invoking OmniRoute for Individual Learning Identity with model: ${OMNIROUTE_GEMINI_MODEL}`);
+      this.logger.log(`Invoking OmniRoute for Individual Learning Identity with model: ${getOmniRouteModel()}`);
       const content = await callOmniRouteChatCompletion([
         {
           role: 'system',
