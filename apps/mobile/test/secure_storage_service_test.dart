@@ -2,6 +2,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:mobile/core/storage/secure_storage_service.dart';
 
+class _FailingDeleteStorage extends FlutterSecureStorage {
+  @override
+  Future<void> delete({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw StateError('platform storage unavailable');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -50,6 +65,11 @@ void main() {
       expect(session['institutionSlug'], isNull);
       expect(session['userRole'], isNull);
       expect(session['userEmail'], isNull);
+    });
+
+    test('clearSession absorbs secure-store deletion failures', () async {
+      final service = SecureStorageService(_FailingDeleteStorage());
+      await expectLater(service.clearSession(), completes);
     });
   });
 }

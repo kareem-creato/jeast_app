@@ -12,7 +12,7 @@ import 'package:mobile/features/auth/domain/user_role.dart';
 import 'package:mobile/features/auth/providers/auth_provider.dart';
 
 class MockAuthApi extends ApiClient {
-  MockAuthApi(SecureStorageService storage) : super(storage);
+  MockAuthApi(super.storage);
 
   final calls = <({String path, dynamic body, bool requiresAuth})>[];
   Future<dynamic> Function(String path, dynamic body, bool requiresAuth)?
@@ -30,8 +30,7 @@ class MockAuthApi extends ApiClient {
 }
 
 class MustChangeAuthNotifier extends AuthNotifier {
-  MustChangeAuthNotifier(SecureStorageService storage, ApiClient api)
-    : super(storage, api) {
+  MustChangeAuthNotifier(super._secureStorage, super._apiClient) {
     state = const AuthState(
       isInitialized: true,
       isAuthenticated: true,
@@ -40,6 +39,11 @@ class MustChangeAuthNotifier extends AuthNotifier {
       institutionSlug: 'jeasr-demo',
     );
   }
+}
+
+class _FailingClearSessionStorage extends SecureStorageService {
+  @override
+  Future<void> clearSession() async => throw StateError('secure store failed');
 }
 
 void main() {
@@ -124,6 +128,19 @@ void main() {
       expect(success, isTrue);
       expect(api.calls.single.path, '/auth/login/admin');
       expect(api.calls.single.body['email'], 'Admin@Example.Test');
+    });
+
+    test('expired session still returns to login when secure-store cleanup fails', () async {
+      final failedStorage = _FailingClearSessionStorage();
+      final failedApi = MockAuthApi(failedStorage);
+      final notifier = MustChangeAuthNotifier(failedStorage, failedApi);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      failedApi.onSessionExpired?.call();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(notifier.state.isAuthenticated, isFalse);
+      expect(notifier.state.errorMessage, contains('انتهت الجلسة'));
+      notifier.dispose();
     });
 
     test(

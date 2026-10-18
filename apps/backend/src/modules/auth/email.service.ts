@@ -12,18 +12,16 @@ export class EmailService {
     const user = process.env.SMTP_USER;
     const pass = process.env.SMTP_PASS;
 
-    if (host && user && pass) {
+    if (host) {
       this.transporter = nodemailer.createTransport({
         host,
         port,
         secure: port === 465,
-        auth: { user, pass },
+        ...(user && pass ? { auth: { user, pass } } : {}),
       });
-      this.logger.log(`📧 SMTP Email Transporter initialized (${host}:${port})`);
+      this.logger.log(`SMTP Email Transporter initialized (${host}:${port})`);
     } else {
-      this.logger.warn(
-        'SMTP credentials are missing. Email verification endpoints will be unavailable until SMTP is configured.',
-      );
+      this.logger.warn('SMTP_HOST is missing. Email endpoints are unavailable until SMTP is configured.');
     }
   }
 

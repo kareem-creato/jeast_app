@@ -357,7 +357,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   void _handleSessionExpired() {
     unawaited(() async {
-      await logout();
+      try {
+        await logout();
+      } catch (_) {
+        // logout resets in-memory auth before attempting secure storage cleanup.
+      }
       state = state.copyWith(
         errorMessage: 'انتهت الجلسة بعد 30 دقيقة أو تم إبطالها. سجّل الدخول مجدداً.',
       );

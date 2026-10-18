@@ -63,11 +63,19 @@ class SecureStorageService {
   }
 
   Future<void> clearSession() async {
-    await _storage.delete(key: _keyJwtToken);
-    await _storage.delete(key: _keyInstitutionSlug);
-    await _storage.delete(key: _keyUserRole);
-    await _storage.delete(key: _keyUserEmail);
-    await _storage.delete(key: _keyMustChangePassword);
+    for (final key in [
+      _keyJwtToken,
+      _keyInstitutionSlug,
+      _keyUserRole,
+      _keyUserEmail,
+      _keyMustChangePassword,
+    ]) {
+      try {
+        await _storage.delete(key: key);
+      } catch (_) {
+        // Session state is cleared in memory even if the platform key store fails.
+      }
+    }
   }
 }
 

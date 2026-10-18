@@ -123,7 +123,7 @@ class JeasrAppShell extends ConsumerWidget {
                   ),
                 ),
           actions: [
-            if (actions != null) ...actions!,
+            ...?actions,
             // Quick Theme Toggle
             IconButton(
               tooltip: currentTheme == ThemeMode.dark
