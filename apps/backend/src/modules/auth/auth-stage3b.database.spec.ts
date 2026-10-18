@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaClient, Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
@@ -195,10 +195,11 @@ databaseDescribe('authentication PostgreSQL integration', () => {
 
   it('atomically caps password verification at five for thirty concurrent attempts', async () => {
     const suffix = randomUUID();
-    const slug = 'parallel-login-lockout-test';
-    const emailAddress = 'parallel-login-lockout@example.test';
-    const code = 'QwErT12345';
-    const ip = '198.51.100.44';
+    const slug = `parallel-login-${suffix}`;
+    const emailAddress = `parallel-login-${suffix}@example.test`;
+    const codeEntropy = randomBytes(10);
+    const code = `${Array.from(codeEntropy.subarray(0, 5), (byte) => String.fromCharCode(65 + (byte % 26))).join('')}${Array.from(codeEntropy.subarray(5), (byte) => String(byte % 10)).join('')}`;
+    const ip = `2001:db8::${suffix.replaceAll('-', '').slice(0, 12)}`;
     const passwordHash = await bcrypt.hash(
       'StoredPasswordForConcurrency123!',
       4,
@@ -206,61 +207,36 @@ databaseDescribe('authentication PostgreSQL integration', () => {
     const hmacSecret = 'parallel-integration-test-hmac-secret-32chars';
     const oldHashKey = process.env.LOGIN_EVENT_HASH_SECRET;
     process.env.LOGIN_EVENT_HASH_SECRET = hmacSecret;
+    const identifierHash = createHmac('sha256', hmacSecret)
+      .update(`code:${code.toLowerCase()}`)
+      .digest('hex');
+    let userId: string | undefined;
+    let accountCodeId: string | undefined;
     try {
-      let institution = await prisma.institution.findUnique({
-        where: { slug },
-        select: { id: true, slug: true },
+      await prisma.loginEvent.deleteMany({
+        where: { OR: [{ identifierHash }, { ip }] },
       });
-      if (!institution) {
-        institution = await prisma.institution.create({
-          data: {
-            name: 'Parallel login integration test',
-            slug,
-            code: `P-${suffix.slice(0, 8)}`,
-          },
-        });
-      }
-      const existingUsers = await prisma.$queryRaw<Array<{ id: string }>>`
-        SELECT "id" FROM "users" WHERE "email" = ${emailAddress} LIMIT 1
-      `;
-      const userId = existingUsers[0]?.id ?? randomUUID();
-      if (existingUsers.length === 0) {
-        await prisma.$executeRaw`
-          INSERT INTO "users" ("id", "email", "passwordHash", "name", "role", "status", "institutionId", "must_change_password", "updatedAt")
-          VALUES (${userId}, ${emailAddress}, ${passwordHash}, 'Parallel Login Test', 'STUDENT'::"Role", 'ACTIVE'::"UserStatus", ${institution.id}, FALSE, CURRENT_TIMESTAMP)
-        `;
-      } else {
-        await prisma.$executeRaw`
-          UPDATE "users" SET "passwordHash" = ${passwordHash}, "status" = 'ACTIVE'::"UserStatus", "institutionId" = ${institution.id}, "must_change_password" = FALSE
-          WHERE "id" = ${userId}
-        `;
-      }
-      let accountCode = await prisma.accountCode.findFirst({
-        where: {
-          institutionId: institution.id,
-          code: { equals: code, mode: 'insensitive' },
+      const institution = await prisma.institution.create({
+        data: {
+          name: 'Parallel login integration test',
+          slug,
+          code: `P-${suffix.slice(0, 8)}`,
         },
       });
-      if (!accountCode) {
-        accountCode = await prisma.accountCode.create({
-          data: {
-            code,
-            accountType: 'student',
-            accountId: userId,
-            institutionId: institution.id,
-          },
-        });
-      } else {
-        accountCode = await prisma.accountCode.update({
-          where: { id: accountCode.id },
-          data: { status: 'active', accountId: userId },
-        });
-      }
-
-      const identifierHash = createHmac('sha256', hmacSecret)
-        .update(`code:${code.toLowerCase()}`)
-        .digest('hex');
-      await prisma.loginEvent.deleteMany({ where: { identifierHash } });
+      userId = randomUUID();
+      await prisma.$executeRaw`
+        INSERT INTO "users" ("id", "email", "passwordHash", "name", "role", "status", "institutionId", "must_change_password", "updatedAt")
+        VALUES (${userId}, ${emailAddress}, ${passwordHash}, 'Parallel Login Test', 'STUDENT'::"Role", 'ACTIVE'::"UserStatus", ${institution.id}, FALSE, CURRENT_TIMESTAMP)
+      `;
+      const accountCode = await prisma.accountCode.create({
+        data: {
+          code,
+          accountType: 'student',
+          accountId: userId,
+          institutionId: institution.id,
+        },
+      });
+      accountCodeId = accountCode.id;
       class TrackingAuthService extends AuthService {
         actualPasswordChecks = 0;
 
@@ -338,9 +314,18 @@ databaseDescribe('authentication PostgreSQL integration', () => {
       const identifierHash = createHmac('sha256', hmacSecret)
         .update(`code:${code.toLowerCase()}`)
         .digest('hex');
-      await prisma.loginEvent.deleteMany({ where: { identifierHash } });
+      await prisma.loginEvent.deleteMany({
+        where: { OR: [{ identifierHash }, { ip }] },
+      });
+      if (accountCodeId) {
+        await prisma.accountCode.updateMany({
+          where: { id: accountCodeId },
+          data: { status: 'disabled' },
+        });
+      }
+      if (userId) await prisma.user.deleteMany({ where: { id: userId } });
       if (oldHashKey === undefined) delete process.env.LOGIN_EVENT_HASH_SECRET;
       else process.env.LOGIN_EVENT_HASH_SECRET = oldHashKey;
     }
-  }, 60000);
+  }, 30_000);
 });

@@ -6,21 +6,29 @@ import {
 
 describe('OmniRoute client configuration and privacy', () => {
   afterEach(() => {
-    delete process.env.OMNIROUTE_MODEL;
+    delete process.env.OMNIROUTE_MODEL_ASSISTANT;
+    delete process.env.OMNIROUTE_MODEL_REPORTS;
+    delete process.env.OMNIROUTE_MODEL_LEARNING_IDENTITY;
     delete process.env.AI_GATEWAY_URL;
     jest.restoreAllMocks();
   });
 
-  it('requires the model identifier and has no fallback', () => {
-    delete process.env.OMNIROUTE_MODEL;
-    expect(() => getOmniRouteModel()).toThrow(/OMNIROUTE_MODEL is required/);
-
-    process.env.OMNIROUTE_MODEL = 'replace-with-exact-model-id-from-OmniRoute';
-    expect(() => getOmniRouteModel()).toThrow(/OMNIROUTE_MODEL is required/);
+  it('requires all three model identifiers and rejects example values without fallback', () => {
+    const settings = [
+      ['assistant', 'OMNIROUTE_MODEL_ASSISTANT'],
+      ['reports', 'OMNIROUTE_MODEL_REPORTS'],
+      ['learning_identity', 'OMNIROUTE_MODEL_LEARNING_IDENTITY'],
+    ] as const;
+    for (const [job, variable] of settings) {
+      delete process.env[variable];
+      expect(() => getOmniRouteModel(job)).toThrow(`${variable} is required`);
+      process.env[variable] = 'replace-with-example';
+      expect(() => getOmniRouteModel(job)).toThrow(`${variable} is required`);
+    }
   });
 
   it('sends the configured model and logs token counts without logging prompt text', async () => {
-    process.env.OMNIROUTE_MODEL = 'test/client-model';
+    process.env.OMNIROUTE_MODEL_ASSISTANT = 'test/client-model';
     process.env.AI_GATEWAY_URL = 'http://localhost:9999/v1';
     const prompt = 'PRIVATE TEST QUESTION CONTENT';
     jest.spyOn(global, 'fetch').mockResolvedValue(
@@ -37,7 +45,11 @@ describe('OmniRoute client configuration and privacy', () => {
       .mockImplementation(() => undefined);
 
     await expect(
-      callOmniRouteChatCompletion([{ role: 'user', content: prompt }]),
+      callOmniRouteChatCompletion(
+        [{ role: 'user', content: prompt }],
+        'test/client-model',
+        'assistant',
+      ),
     ).resolves.toBe('answer');
 
     const requestBody = JSON.parse(
@@ -45,7 +57,7 @@ describe('OmniRoute client configuration and privacy', () => {
     );
     expect(requestBody.model).toBe('test/client-model');
     expect(logSpy).toHaveBeenCalledWith(
-      'usage input_tokens=17 output_tokens=6',
+      'usage job=assistant model=test/client-model input_tokens=17 output_tokens=6',
     );
     expect(logSpy.mock.calls.flat().join(' ')).not.toContain(prompt);
   });

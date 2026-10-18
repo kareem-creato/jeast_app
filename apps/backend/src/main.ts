@@ -38,8 +38,10 @@ async function bootstrap() {
       'LOGIN_EVENT_HASH_SECRET must be configured with a private value of at least 32 characters.',
     );
   }
-  const { getOmniRouteModel } = await import('./core/ai/omniroute.client.js');
-  getOmniRouteModel();
+  const { validateOmniRouteModels } = await import(
+    './core/ai/omniroute.client.js'
+  );
+  validateOmniRouteModels();
   const { AppModule } = await import('./app.module.js');
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 

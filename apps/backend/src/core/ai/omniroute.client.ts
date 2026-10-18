@@ -2,15 +2,31 @@ import { Logger } from '@nestjs/common';
 
 const logger = new Logger('OmniRouteClient');
 
-/** Returns the explicitly configured upstream model; there is deliberately no fallback. */
-export function getOmniRouteModel(): string {
-  const model = process.env.OMNIROUTE_MODEL?.trim();
+export type OmniRouteFunction = 'assistant' | 'reports' | 'learning_identity';
+
+const modelEnvironmentVariables: Record<OmniRouteFunction, string> = {
+  assistant: 'OMNIROUTE_MODEL_ASSISTANT',
+  reports: 'OMNIROUTE_MODEL_REPORTS',
+  learning_identity: 'OMNIROUTE_MODEL_LEARNING_IDENTITY',
+};
+
+/** Reads the explicit model for one job; the model choice never falls back. */
+export function getOmniRouteModel(job: OmniRouteFunction): string {
+  const variable = modelEnvironmentVariables[job];
+  const model = process.env[variable]?.trim();
   if (!model || model.startsWith('replace-')) {
     throw new Error(
-      'OMNIROUTE_MODEL is required. Set it to a model identifier available in the OmniRoute catalog.',
+      `${variable} is required. Set it to an available model identifier from the OmniRoute catalog.`,
     );
   }
   return model;
+}
+
+/** Validates all per-job models before the backend starts accepting traffic. */
+export function validateOmniRouteModels(): void {
+  for (const job of Object.keys(modelEnvironmentVariables) as OmniRouteFunction[]) {
+    getOmniRouteModel(job);
+  }
 }
 
 export type OmniRouteMessage = {
@@ -21,8 +37,15 @@ export type OmniRouteMessage = {
 /** Sends one request to the configured OpenAI-compatible OmniRoute gateway. */
 export async function callOmniRouteChatCompletion(
   messages: OmniRouteMessage[],
+  model: string,
+  job: OmniRouteFunction,
 ): Promise<string> {
-  const model = getOmniRouteModel();
+  const variable = modelEnvironmentVariables[job];
+  if (!model.trim() || model.startsWith('replace-')) {
+    throw new Error(
+      `${variable} is required. Set it to an available model identifier from the OmniRoute catalog.`,
+    );
+  }
   const baseUrl =
     process.env.AI_GATEWAY_URL || 'https://ai-gateway.jeasr.internal/v1';
   const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
@@ -48,7 +71,7 @@ export async function callOmniRouteChatCompletion(
   const inputTokens = usage?.prompt_tokens ?? usage?.input_tokens;
   const outputTokens = usage?.completion_tokens ?? usage?.output_tokens;
   logger.log(
-    `usage input_tokens=${Number.isFinite(inputTokens) ? inputTokens : 'unknown'} output_tokens=${Number.isFinite(outputTokens) ? outputTokens : 'unknown'}`,
+    `usage job=${job} model=${model} input_tokens=${Number.isFinite(inputTokens) ? inputTokens : 'unknown'} output_tokens=${Number.isFinite(outputTokens) ? outputTokens : 'unknown'}`,
   );
   const content = result?.choices?.[0]?.message?.content;
   if (typeof content !== 'string' || !content.trim()) {

@@ -454,6 +454,7 @@ export class ReportsService {
    * NO FALLBACK POLICY: If AI fails, return basic report with AI unavailable note.
    */
   private async callOmniRouteGemini(snapshotData: any) {
+    const model = getOmniRouteModel('reports');
     try {
       const messages: OmniRouteMessage[] = [
           {
@@ -473,8 +474,8 @@ executiveSummary (string), strengths (array of strings), weaknesses (array of st
           },
       ];
 
-      this.logger.log(`Invoking OmniRoute with configured model: ${getOmniRouteModel()}`);
-      const content = await callOmniRouteChatCompletion(messages);
+      this.logger.log(`Invoking OmniRoute with configured model: ${model}`);
+      const content = await callOmniRouteChatCompletion(messages, model, 'reports');
       const analysis = parseOmniRouteJson(content);
       if (
         typeof analysis.executiveSummary !== 'string' ||
@@ -488,7 +489,7 @@ executiveSummary (string), strengths (array of strings), weaknesses (array of st
         throw new Error('OmniRoute report response did not match the required structure');
       }
       return {
-        modelUsed: getOmniRouteModel(),
+        modelUsed: model,
         isAvailable: true,
         executiveSummary: analysis.executiveSummary,
         strengths: analysis.strengths,
@@ -499,10 +500,10 @@ executiveSummary (string), strengths (array of strings), weaknesses (array of st
         recommendations: analysis.recommendations,
       };
     } catch (error) {
-      this.logger.error(`OmniRoute call failed for model ${getOmniRouteModel()}: ${error.message}`);
+      this.logger.error(`OmniRoute call failed for model ${model}: ${error.message}`);
       // ABSOLUTE NO FALLBACK MODEL POLICY: Return clear error status without switching models
       return {
-        modelUsed: getOmniRouteModel(),
+        modelUsed: model,
         isAvailable: false,
         executiveSummary: 'تعذر إجراء التحليل الذكي التلقائي للتقرير حالياً عبر بوابة OmniRoute.',
         strengths: ['بيانات الإحصائيات الأكاديمية متاحة ودقيقة من قاعدة البيانات المباشرة'],

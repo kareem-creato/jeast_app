@@ -18,7 +18,7 @@ export class LearningIdentityController {
   @Roles(Role.STUDENT, Role.ADMIN)
   @ApiOperation({
     summary: 'تحليل الهوية التعليمية الفردية للطالب (Analyze Individual Learning Identity)',
-    description: 'يجمع التاريخ الأكاديمي الحقيقي للطالب (درجات، حضور، تفاعلات) من قاعدة البيانات وتحليل نقاط القوة والضعف والتوصيات عبر نموذج OmniRoute المحدد في OMNIROUTE_MODEL.',
+    description: 'يجمع التاريخ الأكاديمي الحقيقي للطالب (درجات، حضور، تفاعلات) من قاعدة البيانات وتحليل نقاط القوة والضعف والتوصيات عبر نموذج OmniRoute المحدد في OMNIROUTE_MODEL_LEARNING_IDENTITY.',
   })
   @ApiResponse({
     status: 200,

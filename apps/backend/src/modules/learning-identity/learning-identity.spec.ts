@@ -11,7 +11,7 @@ describe('Feature 8 — Individual Learning Identity Comprehensive 30-Case Test 
   );
 
   beforeEach(() => {
-    process.env.OMNIROUTE_MODEL = 'test/learning-identity-model';
+    process.env.OMNIROUTE_MODEL_LEARNING_IDENTITY = 'test/learning-identity-model';
     delete process.env.SIMULATE_AI_FAILURE;
     jest.spyOn(global, 'fetch').mockImplementation(async () => gatewayResponse(JSON.stringify({
       strengths: ['نقطة قوة من تحليل النموذج'],
@@ -45,7 +45,7 @@ describe('Feature 8 — Individual Learning Identity Comprehensive 30-Case Test 
 
   afterEach(() => {
     delete process.env.SIMULATE_AI_FAILURE;
-    delete process.env.OMNIROUTE_MODEL;
+    delete process.env.OMNIROUTE_MODEL_LEARNING_IDENTITY;
     jest.restoreAllMocks();
   });
 
@@ -303,10 +303,15 @@ describe('Feature 8 — Individual Learning Identity Comprehensive 30-Case Test 
   });
 
   // Model & Fallback Policy Assertions
-  it('uses OMNIROUTE_MODEL and fails clearly instead of falling back when it is missing', () => {
-    process.env.OMNIROUTE_MODEL = 'tenant-configured/model-identifier';
-    expect(getOmniRouteModel()).toBe('tenant-configured/model-identifier');
-    delete process.env.OMNIROUTE_MODEL;
-    expect(() => getOmniRouteModel()).toThrow(/OMNIROUTE_MODEL is required/);
+  it('uses OMNIROUTE_MODEL_LEARNING_IDENTITY and fails without a fallback when it is missing', () => {
+    process.env.OMNIROUTE_MODEL_LEARNING_IDENTITY =
+      'tenant-configured/model-identifier';
+    expect(getOmniRouteModel('learning_identity')).toBe(
+      'tenant-configured/model-identifier',
+    );
+    delete process.env.OMNIROUTE_MODEL_LEARNING_IDENTITY;
+    expect(() => getOmniRouteModel('learning_identity')).toThrow(
+      /OMNIROUTE_MODEL_LEARNING_IDENTITY is required/,
+    );
   });
 });

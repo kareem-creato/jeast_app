@@ -148,14 +148,23 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('reads the explicit OMNIROUTE_MODEL and does not substitute a fallback', () => {
-      const originalModel = process.env.OMNIROUTE_MODEL;
-      process.env.OMNIROUTE_MODEL = 'test/multi-tenancy-model';
-      expect(getOmniRouteModel()).toBe('test/multi-tenancy-model');
-      delete process.env.OMNIROUTE_MODEL;
-      expect(() => getOmniRouteModel()).toThrow(/OMNIROUTE_MODEL is required/);
-      if (originalModel === undefined) delete process.env.OMNIROUTE_MODEL;
-      else process.env.OMNIROUTE_MODEL = originalModel;
+    it('requires a separately configured model for every job without fallback', () => {
+      const variables = {
+        assistant: 'OMNIROUTE_MODEL_ASSISTANT',
+        reports: 'OMNIROUTE_MODEL_REPORTS',
+        learning_identity: 'OMNIROUTE_MODEL_LEARNING_IDENTITY',
+      } as const;
+      const originals = Object.values(variables).map((name) => process.env[name]);
+      (Object.entries(variables) as [keyof typeof variables, string][]).forEach(
+        ([job, variable], index) => {
+          process.env[variable] = `test/${job}-model`;
+          expect(getOmniRouteModel(job)).toBe(`test/${job}-model`);
+          delete process.env[variable];
+          expect(() => getOmniRouteModel(job)).toThrow(`${variable} is required`);
+          if (originals[index] === undefined) delete process.env[variable];
+          else process.env[variable] = originals[index];
+        },
+      );
     });
   });
 

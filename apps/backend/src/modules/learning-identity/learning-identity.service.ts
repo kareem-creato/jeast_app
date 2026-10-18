@@ -148,14 +148,15 @@ export class LearningIdentityService {
     };
 
     // 6. Execute OmniRoute with the configured model ID - NO SHARED CACHE
-    const aiResult = await this.callOmniRouteGemini(sanitizedPayload);
+    const model = getOmniRouteModel('learning_identity');
+    const aiResult = await this.callOmniRouteGemini(sanitizedPayload, model);
 
     // 7. Persist Snapshot to Database
     const snapshot = await this.prisma.learningIdentitySnapshot.create({
       data: {
         studentId: student.id,
         institutionId: authenticatedInstitutionId,
-        modelUsed: getOmniRouteModel(),
+        modelUsed: model,
         strengths: aiResult.strengths,
         weaknesses: aiResult.weaknesses,
         recurringPatterns: aiResult.recurringPatterns,
@@ -169,7 +170,7 @@ export class LearningIdentityService {
       studentId: student.id,
       studentName: student.name,
       institutionId: authenticatedInstitutionId,
-      modelUsed: getOmniRouteModel(),
+      modelUsed: model,
       analyzedAt: snapshot.createdAt.toISOString(),
       strengths: snapshot.strengths,
       weaknesses: snapshot.weaknesses,
@@ -221,16 +222,16 @@ export class LearningIdentityService {
    * OmniRoute single upstream model call (configured model ID)
    * ABSOLUTE NO FALLBACK MODEL POLICY
    */
-  private async callOmniRouteGemini(payload: any) {
+  private async callOmniRouteGemini(payload: any, model: string) {
     try {
-      this.logger.log(`Invoking OmniRoute for Individual Learning Identity with model: ${getOmniRouteModel()}`);
+      this.logger.log(`Invoking OmniRoute for Individual Learning Identity with model: ${model}`);
       const content = await callOmniRouteChatCompletion([
         {
           role: 'system',
           content: 'حلل بيانات الهوية التعليمية المرفقة فقط. لا تخترع معلومات أو أرقاماً ولا تعِد حساب المؤشرات. أعد JSON صالحاً فقط بالمفاتيح: strengths (مصفوفة نصوص)، weaknesses (مصفوفة نصوص)، recurringPatterns (مصفوفة نصوص)، recommendation (نص).',
         },
         { role: 'user', content: JSON.stringify(payload) },
-      ]);
+      ], model, 'learning_identity');
       const result = parseOmniRouteJson(content);
       if (!Array.isArray(result.strengths) || !Array.isArray(result.weaknesses) ||
           !Array.isArray(result.recurringPatterns) || typeof result.recommendation !== 'string') {
