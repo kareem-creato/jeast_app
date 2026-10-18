@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
@@ -113,7 +114,7 @@ class _AdminAcademicLevelsManagementScreenState
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () => NavigationService.safePop(ctx),
               child: const Text('إلغاء'),
             ),
             ElevatedButton(
@@ -122,7 +123,7 @@ class _AdminAcademicLevelsManagementScreenState
                 final order = int.tryParse(orderCtrl.text.trim()) ?? 1;
                 if (name.isEmpty || selectedDeptId == null) return;
 
-                Navigator.pop(ctx);
+                NavigationService.safePop(ctx);
                 final client = ref.read(apiClientProvider);
 
                 try {

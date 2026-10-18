@@ -1,3 +1,4 @@
+import '../../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/app_theme.dart';
@@ -53,7 +54,7 @@ class _OtpPasscodeDialogState extends ConsumerState<OtpPasscodeDialog> {
         );
 
     if (mounted) {
-      Navigator.of(context).pop(result);
+      NavigationService.safePop(context, result);
     }
   }
 
@@ -121,7 +122,7 @@ class _OtpPasscodeDialogState extends ConsumerState<OtpPasscodeDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => NavigationService.safePop(context),
           child: const Text('إلغاء'),
         ),
         ElevatedButton(

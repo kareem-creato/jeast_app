@@ -37,12 +37,12 @@ class JeasrAppShell extends ConsumerWidget {
         content: Text(strings.logoutConfirmMessage),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => NavigationService.safePop(ctx),
             child: Text(strings.cancel),
           ),
           ElevatedButton(
             onPressed: () async {
-              Navigator.pop(ctx);
+              NavigationService.safePop(ctx);
               await ref.read(authProvider.notifier).logout();
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
@@ -279,7 +279,7 @@ class JeasrAppShell extends ConsumerWidget {
                   leading: const Icon(Icons.home_outlined, color: AppColors.electricViolet),
                   title: Text(strings.navHome),
                   onTap: () {
-                    Navigator.pop(context);
+                    NavigationService.safePop(context);
                     NavigationService.navigateToRoleHome(context, effectiveRole);
                   },
                 ),
@@ -295,7 +295,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.calendar_month_outlined),
                     title: Text(strings.navCentralScheduling),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/central-scheduling');
                     },
                   ),
@@ -303,7 +303,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.domain_outlined),
                     title: Text(strings.navDepartments),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/admin-departments');
                     },
                   ),
@@ -311,7 +311,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.military_tech_outlined),
                     title: Text(strings.navLevels),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/admin-levels');
                     },
                   ),
@@ -319,7 +319,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.badge_outlined),
                     title: Text(strings.navFaculty),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/admin-faculty');
                     },
                   ),
@@ -327,7 +327,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.people_alt_outlined),
                     title: Text(strings.navStudents),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/admin-students');
                     },
                   ),
@@ -335,7 +335,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.book_outlined),
                     title: const Text('إدارة المواد الدراسية'),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/admin-courses');
                     },
                   ),
@@ -343,7 +343,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.bar_chart_outlined),
                     title: Text(strings.navReports),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/cohort-report');
                     },
                   ),
@@ -351,7 +351,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.upload_file_outlined),
                     title: Text(strings.navKnowledgeBase),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/knowledge-upload');
                     },
                   ),
@@ -368,7 +368,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.school_outlined),
                     title: const Text('موادي الدراسية'),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/faculty-courses');
                     },
                   ),
@@ -376,7 +376,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.calendar_month_outlined),
                     title: const Text('الجدول الأسبوعي'),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/faculty-schedule');
                     },
                   ),
@@ -384,7 +384,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.video_library_outlined),
                     title: Text(strings.navLectures),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/faculty-lectures');
                     },
                   ),
@@ -392,7 +392,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.assignment_outlined),
                     title: const Text('التكليفات'),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/faculty-assignments');
                     },
                   ),
@@ -400,7 +400,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.menu_book_outlined),
                     title: Text(strings.navKnowledgeBase),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/student-knowledge-search');
                     },
                   ),
@@ -417,7 +417,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.psychology_outlined),
                     title: Text(strings.navLearningIdentity),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/student-learning-identity');
                     },
                   ),
@@ -425,7 +425,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.class_outlined),
                     title: Text(strings.navLectures),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/student-lectures');
                     },
                   ),
@@ -433,7 +433,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.manage_search_outlined),
                     title: Text(strings.navKnowledgeBase),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/student-knowledge-search');
                     },
                   ),
@@ -441,7 +441,7 @@ class JeasrAppShell extends ConsumerWidget {
                     leading: const Icon(Icons.smart_toy_outlined),
                     title: const Text('المساعد الذكي Jeasr AI'),
                     onTap: () {
-                      Navigator.pop(context);
+                      NavigationService.safePop(context);
                       context.go('/student-ai-assistant');
                     },
                   ),
@@ -453,7 +453,7 @@ class JeasrAppShell extends ConsumerWidget {
                   leading: const Icon(Icons.account_circle_outlined),
                   title: Text(strings.navProfile),
                   onTap: () {
-                    Navigator.pop(context);
+                    NavigationService.safePop(context);
                     context.go('/profile');
                   },
                 ),
@@ -461,7 +461,7 @@ class JeasrAppShell extends ConsumerWidget {
                   leading: const Icon(Icons.settings_outlined),
                   title: Text(strings.navSettings),
                   onTap: () {
-                    Navigator.pop(context);
+                    NavigationService.safePop(context);
                     context.go('/settings');
                   },
                 ),
@@ -475,7 +475,7 @@ class JeasrAppShell extends ConsumerWidget {
             leading: const Icon(Icons.logout, color: Colors.red),
             title: Text(strings.navLogout, style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
             onTap: () {
-              Navigator.pop(context);
+              NavigationService.safePop(context);
               _showLogoutConfirmation(context, ref);
             },
           ),

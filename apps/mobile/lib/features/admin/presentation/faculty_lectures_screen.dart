@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
@@ -67,7 +68,7 @@ class _FacultyLecturesScreenState extends ConsumerState<FacultyLecturesScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
+              onPressed: () => NavigationService.safePop(ctx),
               child: const Text('إلغاء'),
             ),
             ElevatedButton(
@@ -91,7 +92,7 @@ class _FacultyLecturesScreenState extends ConsumerState<FacultyLecturesScreen> {
                     );
 
                 if (ctx.mounted) {
-                  Navigator.of(ctx).pop();
+                  NavigationService.safePop(ctx);
                 }
 
                 if (result.hasConflict) {
@@ -109,7 +110,7 @@ class _FacultyLecturesScreenState extends ConsumerState<FacultyLecturesScreen> {
                         content: Text(result.message),
                         actions: [
                           TextButton(
-                            onPressed: () => Navigator.of(dialogCtx).pop(),
+                            onPressed: () => NavigationService.safePop(dialogCtx),
                             child: const Text('موافق'),
                           ),
                         ],
@@ -166,7 +167,7 @@ class _FacultyLecturesScreenState extends ConsumerState<FacultyLecturesScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => NavigationService.safePop(ctx),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
@@ -178,7 +179,7 @@ class _FacultyLecturesScreenState extends ConsumerState<FacultyLecturesScreen> {
               await ref.read(adminLectureProvider.notifier).uploadRecordingUrl(lectureId, url);
 
               if (ctx.mounted) {
-                Navigator.of(ctx).pop();
+                NavigationService.safePop(ctx);
               }
               if (!mounted) return;
               messenger.showSnackBar(
@@ -283,12 +284,12 @@ class _FacultyLecturesScreenState extends ConsumerState<FacultyLecturesScreen> {
                                   content: const Text('هل أنت تأكد من حذف هذه المحاضرة وإلغاء جدولتها؟'),
                                   actions: [
                                     TextButton(
-                                      onPressed: () => Navigator.of(context).pop(false),
+                                      onPressed: () => NavigationService.safePop(context, false),
                                       child: const Text('إلغاء'),
                                     ),
                                     ElevatedButton(
                                       style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                                      onPressed: () => Navigator.of(context).pop(true),
+                                      onPressed: () => NavigationService.safePop(context, true),
                                       child: const Text('تأكيد الحذف'),
                                     ),
                                   ],

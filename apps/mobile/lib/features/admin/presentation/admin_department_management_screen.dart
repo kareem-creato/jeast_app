@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
@@ -73,7 +74,7 @@ class _AdminDepartmentManagementScreenState extends ConsumerState<AdminDepartmen
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => NavigationService.safePop(ctx),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
@@ -82,7 +83,7 @@ class _AdminDepartmentManagementScreenState extends ConsumerState<AdminDepartmen
               final code = codeCtrl.text.trim();
               if (name.isEmpty || code.isEmpty) return;
 
-              Navigator.pop(ctx);
+              NavigationService.safePop(ctx);
               final client = ref.read(apiClientProvider);
 
               try {

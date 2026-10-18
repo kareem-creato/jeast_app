@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -130,7 +131,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                       title: Text(sess.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                       subtitle: Text('${sess.messagesCount} رسائل'),
                       onTap: () {
-                        Navigator.of(context).pop();
+                        NavigationService.safePop(context);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(content: Text('تم استرجاع الجلسة (${sess.title})')),
                         );

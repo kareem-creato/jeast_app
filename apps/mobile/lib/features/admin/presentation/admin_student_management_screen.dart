@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
@@ -118,11 +119,11 @@ class _AdminStudentManagementScreenState extends ConsumerState<AdminStudentManag
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            TextButton(onPressed: () => NavigationService.safePop(ctx), child: const Text('إلغاء')),
             ElevatedButton(
               onPressed: () async {
                 if (selectedDeptId == null || selectedLevelId == null) return;
-                Navigator.pop(ctx);
+                NavigationService.safePop(ctx);
 
                 try {
                   final client = ref.read(apiClientProvider);
@@ -191,10 +192,10 @@ class _AdminStudentManagementScreenState extends ConsumerState<AdminStudentManag
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            TextButton(onPressed: () => NavigationService.safePop(ctx), child: const Text('إلغاء')),
             ElevatedButton(
               onPressed: () async {
-                Navigator.pop(ctx);
+                NavigationService.safePop(ctx);
                 try {
                   final client = ref.read(apiClientProvider);
                   await client.post(

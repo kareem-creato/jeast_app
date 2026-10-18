@@ -1,3 +1,4 @@
+import '../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -150,7 +151,7 @@ class _StudentRegistrationScreenState extends ConsumerState<StudentRegistrationS
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
+              onPressed: () => NavigationService.safePop(dialogContext),
               child: const Text('متابعة'),
             ),
           ],

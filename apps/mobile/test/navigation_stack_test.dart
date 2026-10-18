@@ -116,5 +116,16 @@ void main() {
       // Deterministically returns to /institution-home without throwing '/' exception
       expect(find.text('Institution Home'), findsOneWidget);
     });
+
+    testWidgets('safePop recovers to role home when invoked on a single-page stack', (tester) async {
+      final router = GoRouter(initialLocation: '/admin-students', routes: [
+        GoRoute(path: '/institution-home', builder: (_, _) => const Scaffold(body: Text('Institution Home'))),
+        GoRoute(path: '/admin-students', builder: (context, state) => Scaffold(body: Builder(builder: (ctx) => ElevatedButton(onPressed: () => NavigationService.safePop(ctx), child: const Text('Close'))))),
+      ]);
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.text('Institution Home'), findsOneWidget);
+    });
   });
 }

@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
@@ -192,7 +193,7 @@ class _AdminCourseManagementScreenState
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dialogCtx),
+              onPressed: () => NavigationService.safePop(dialogCtx),
               child: const Text('إلغاء'),
             ),
             ElevatedButton(
@@ -210,7 +211,7 @@ class _AdminCourseManagementScreenState
                   return;
                 }
 
-                Navigator.pop(dialogCtx);
+                NavigationService.safePop(dialogCtx);
                 final client = ref.read(apiClientProvider);
 
                 final payload = {
@@ -318,7 +319,7 @@ class _AdminCourseManagementScreenState
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () => NavigationService.safePop(ctx),
               child: const Text('إغلاق'),
             ),
           ],
@@ -343,13 +344,13 @@ class _AdminCourseManagementScreenState
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => NavigationService.safePop(ctx),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () async {
-              Navigator.pop(ctx);
+              NavigationService.safePop(ctx);
               final client = ref.read(apiClientProvider);
 
               try {

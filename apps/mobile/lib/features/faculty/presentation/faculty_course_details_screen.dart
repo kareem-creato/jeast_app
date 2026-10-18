@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -676,11 +677,11 @@ class _FacultyCourseDetailsScreenState
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
+              onPressed: () => NavigationService.safePop(dialogContext, false),
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
+              onPressed: () => NavigationService.safePop(dialogContext, true),
               child: const Text('حفظ الصلاحيات'),
             ),
           ],

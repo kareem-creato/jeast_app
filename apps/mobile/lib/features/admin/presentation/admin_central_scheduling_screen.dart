@@ -356,6 +356,12 @@ class _AdminCentralSchedulingScreenState
                   ),
                 ),
                 ElevatedButton.icon(
+                  onPressed: () => context.go('/institution-accounts'),
+                  icon: const Icon(Icons.person_add_alt_1, color: Colors.white),
+                  label: const Text('إنشاء الحسابات وبيانات الدخول', style: TextStyle(color: Colors.white)),
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo),
+                ),
+                ElevatedButton.icon(
                   onPressed: () => context.go('/cohort-report'),
                   icon: const Icon(Icons.auto_awesome, color: Colors.white),
                   label: const Text(

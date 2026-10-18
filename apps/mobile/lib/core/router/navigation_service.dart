@@ -6,6 +6,22 @@ import '../../features/auth/providers/auth_provider.dart';
 
 /// Centralized Navigation Service providing deterministic back navigation and role-based routing.
 class NavigationService {
+  /// Pops only when a route exists; otherwise recovers to the active role home.
+  static void safePop(BuildContext context, [Object? result]) {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop(result);
+      return;
+    }
+    var fallback = '/institution-home';
+    try {
+      final location = GoRouterState.of(context).matchedLocation;
+      if (location.startsWith('/faculty-')) fallback = '/faculty-home';
+      if (location.startsWith('/student-')) fallback = '/student-home';
+    } catch (_) {}
+    try { GoRouter.of(context).go(fallback); } catch (_) {}
+  }
+
   /// Checks whether the given location is a top-level Home Dashboard.
   static bool isHomeLocation(String location) {
     return location == '/institution-home' ||

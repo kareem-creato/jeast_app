@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -21,12 +22,12 @@ class SettingsScreen extends ConsumerWidget {
         content: Text(strings.logoutConfirmMessage),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => NavigationService.safePop(ctx),
             child: Text(strings.cancel),
           ),
           ElevatedButton(
             onPressed: () async {
-              Navigator.pop(ctx);
+              NavigationService.safePop(ctx);
               await ref.read(authProvider.notifier).logout();
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),

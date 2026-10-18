@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -91,7 +92,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => NavigationService.safePop(ctx),
             child: Text(strings.cancel),
           ),
           ElevatedButton(
@@ -105,7 +106,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
                 );
                 return;
               }
-              Navigator.pop(ctx);
+              NavigationService.safePop(ctx);
               setState(() => _isProcessing = true);
               final success = await ref
                   .read(authProvider.notifier)
@@ -178,11 +179,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => NavigationService.safePop(context, false),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => NavigationService.safePop(context, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.electricViolet,
             ),
@@ -224,11 +225,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => NavigationService.safePop(context, false),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => NavigationService.safePop(context, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             child: const Text('حذف الصورة'),
           ),
@@ -305,11 +306,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
+            onPressed: () => NavigationService.safePop(dialogContext),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(
+            onPressed: () => NavigationService.safePop(
               dialogContext,
               _secondaryEmailController.text.trim(),
             ),
@@ -355,11 +356,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
+            onPressed: () => NavigationService.safePop(dialogContext),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(
+            onPressed: () => NavigationService.safePop(
               dialogContext,
               _secondaryOtpController.text.trim(),
             ),
@@ -427,7 +428,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => NavigationService.safePop(context),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
@@ -441,7 +442,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
                 );
                 return;
               }
-              Navigator.pop(dialogContext);
+              NavigationService.safePop(dialogContext);
               setState(() => _isProcessing = true);
               final success = await ref
                   .read(authProvider.notifier)
@@ -538,7 +539,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => NavigationService.safePop(context),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
@@ -546,7 +547,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
               final screenMessenger = ScaffoldMessenger.of(context);
               final token = _googleTokenController.text.trim();
               if (token.isEmpty) return;
-              Navigator.pop(dialogContext);
+              NavigationService.safePop(dialogContext);
               setState(() => _isProcessing = true);
               final success = await ref
                   .read(authProvider.notifier)
@@ -585,11 +586,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => NavigationService.safePop(context, false),
             child: const Text('إلغاء'),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => NavigationService.safePop(context, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             child: const Text('إلغاء الربط'),
           ),
@@ -1079,7 +1080,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
               ),
               title: const Text('اختيار صورة من الجهاز'),
               onTap: () {
-                Navigator.pop(context);
+                NavigationService.safePop(context);
                 _handlePickAvatar();
               },
             ),
@@ -1091,14 +1092,14 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
                   style: TextStyle(color: Colors.red),
                 ),
                 onTap: () {
-                  Navigator.pop(context);
+                  NavigationService.safePop(context);
                   _handleDeleteAvatar();
                 },
               ),
             ListTile(
               leading: const Icon(Icons.close),
               title: const Text('إلغاء'),
-              onTap: () => Navigator.pop(context),
+              onTap: () => NavigationService.safePop(context),
             ),
           ],
         ),

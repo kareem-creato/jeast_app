@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -352,7 +353,7 @@ class _FacultyAssignmentsScreenState
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
+                onPressed: () => NavigationService.safePop(ctx),
                 child: const Text('إلغاء'),
               ),
               ElevatedButton.icon(
@@ -383,7 +384,7 @@ class _FacultyAssignmentsScreenState
                     );
 
                     if (ctx.mounted) {
-                      Navigator.of(ctx).pop();
+                      NavigationService.safePop(ctx);
                     }
 
                     if (mounted) {

@@ -17,6 +17,7 @@ import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
 import '../../features/auth/domain/user_role.dart';
 import '../../features/auth/presentation/change_password_screen.dart';
+import '../../features/institution/presentation/institution_accounts_screen.dart';
 
 final institutionRouterStateProvider = Provider<GoRouter>((ref) {
   final refreshListenable = ref.watch(authListenableProvider);
@@ -46,6 +47,10 @@ final institutionRouterStateProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/institution-home',
         builder: (context, state) => const AdminCentralSchedulingScreen(),
+      ),
+      GoRoute(
+        path: '/institution-accounts',
+        builder: (context, state) => const InstitutionAccountsScreen(),
       ),
       GoRoute(
         path: '/central-scheduling',

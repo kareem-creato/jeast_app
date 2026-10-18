@@ -1,3 +1,4 @@
+import '../../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/app_theme.dart';
@@ -40,7 +41,7 @@ class _QrScannerDialogState extends ConsumerState<QrScannerDialog> {
         );
 
     if (mounted) {
-      Navigator.of(context).pop(result);
+      NavigationService.safePop(context, result);
     }
   }
 
@@ -103,7 +104,7 @@ class _QrScannerDialogState extends ConsumerState<QrScannerDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => NavigationService.safePop(context),
           child: const Text('إلغاء'),
         ),
         ElevatedButton.icon(

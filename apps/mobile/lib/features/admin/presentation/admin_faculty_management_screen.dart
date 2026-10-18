@@ -1,3 +1,4 @@
+import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
@@ -186,7 +187,7 @@ class _AdminFacultyManagementScreenState
           ),
           actions: [
             TextButton(
-              onPressed: isSaving ? null : () => Navigator.pop(dialogContext),
+              onPressed: isSaving ? null : () => NavigationService.safePop(dialogContext),
               child: const Text('إلغاء'),
             ),
             ElevatedButton.icon(
@@ -215,7 +216,7 @@ class _AdminFacultyManagementScreenState
                           },
                         );
                         if (!mounted || !dialogContext.mounted) return;
-                        Navigator.pop(dialogContext);
+                        NavigationService.safePop(dialogContext);
                         screenMessenger.showSnackBar(
                           const SnackBar(
                             content: Text(
@@ -373,13 +374,13 @@ class _AdminFacultyManagementScreenState
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () => NavigationService.safePop(ctx),
               child: const Text('إلغاء'),
             ),
             ElevatedButton(
               onPressed: () async {
                 final messenger = ScaffoldMessenger.of(this.context);
-                Navigator.pop(ctx);
+                NavigationService.safePop(ctx);
                 final client = ref.read(apiClientProvider);
                 try {
                   await client.put(
