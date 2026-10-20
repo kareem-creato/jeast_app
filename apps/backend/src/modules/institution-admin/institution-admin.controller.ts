@@ -21,6 +21,8 @@ import { InstitutionAccountsService } from './institution-accounts.service';
 import { CreateFacultyAccountDto, CreateStudentAccountDto } from './dto/create-institution-account.dto';
 import { ResendCredentialsDto } from './dto/resend-credentials.dto';
 import { UpdateAccountEmailDto } from './dto/update-account-email.dto';
+import { AiQuotaService } from '../ai-assistant/ai-quota.service';
+import { AiQuotaPolicyDto } from '../ai-assistant/dto/ai-quota.dto';
 
 @ApiTags('Institution Administration & Governance')
 @Controller('institution-admin')
@@ -28,7 +30,46 @@ export class InstitutionAdminController {
   constructor(
     private adminService: InstitutionAdminService,
     private institutionAccountsService: InstitutionAccountsService,
+    private aiQuotaService: AiQuotaService,
   ) {}
+
+  @ApiOperation({ summary: 'معاينة تكلفة سياسة حصة المساعد الذكي دون حفظها' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @Roles(Role.ADMIN)
+  @Post('ai-quota/preview')
+  async previewAiQuota(@Body() dto: AiQuotaPolicyDto, @Req() req: any) {
+    return this.aiQuotaService.preview(req.user.institutionId, dto);
+  }
+
+  @ApiOperation({ summary: 'اعتماد إصدار جديد من سياسة حصة المساعد الذكي' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @Roles(Role.ADMIN)
+  @Post('ai-quota/policies')
+  async completeAiQuota(@Body() dto: AiQuotaPolicyDto, @Req() req: any) {
+    return this.aiQuotaService.complete(req.user.institutionId, req.user.userId, dto);
+  }
+
+  @ApiOperation({ summary: 'سجل إصدارات سياسة حصة المساعد الذكي' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  @Get('ai-quota/history')
+  async aiQuotaHistory(@Req() req: any) {
+    return this.aiQuotaService.history(req.user.institutionId);
+  }
+
+  @ApiOperation({ summary: 'استهلاك المساعد الذكي لهذا الشهر حسب الدور والمستخدم' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  @Get('ai-quota/usage')
+  async aiQuotaUsage(@Req() req: any) {
+    return this.aiQuotaService.institutionUsage(req.user.institutionId);
+  }
 
   @ApiOperation({ summary: 'إنشاء حساب عضو هيئة تدريس باسم وبريد شخصي ولقب أكاديمي' })
   @ApiBearerAuth()

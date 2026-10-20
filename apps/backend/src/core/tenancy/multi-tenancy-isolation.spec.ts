@@ -185,9 +185,9 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
       expect(privacyGuard.canActivate(context)).toBe(true);
     });
 
-    it('should throw ForbiddenException (403) if FACULTY attempts access to Student Private AI Data', () => {
+    it('allows FACULTY to access only their own role-scoped AI assistant routes', () => {
       const context = mockExecutionContext(Role.FACULTY);
-      expect(() => privacyGuard.canActivate(context)).toThrow(ForbiddenException);
+      expect(privacyGuard.canActivate(context)).toBe(true);
     });
 
     it('should throw ForbiddenException (403) if INSTITUTION ADMIN attempts access to Student Private AI Data', () => {

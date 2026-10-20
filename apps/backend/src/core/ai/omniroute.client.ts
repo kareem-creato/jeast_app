@@ -33,12 +33,14 @@ export type OmniRouteMessage = {
   role: 'system' | 'user' | 'assistant';
   content: string;
 };
+export type OmniRouteUsage = { inputTokens?: number; outputTokens?: number };
 
 /** Sends one request to the configured OpenAI-compatible OmniRoute gateway. */
 export async function callOmniRouteChatCompletion(
   messages: OmniRouteMessage[],
   model: string,
   job: OmniRouteFunction,
+  onUsage?: (usage: OmniRouteUsage) => Promise<void> | void,
 ): Promise<string> {
   const variable = modelEnvironmentVariables[job];
   if (!model.trim() || model.startsWith('replace-')) {
@@ -73,6 +75,10 @@ export async function callOmniRouteChatCompletion(
   logger.log(
     `usage job=${job} model=${model} input_tokens=${Number.isFinite(inputTokens) ? inputTokens : 'unknown'} output_tokens=${Number.isFinite(outputTokens) ? outputTokens : 'unknown'}`,
   );
+  await onUsage?.({
+    inputTokens: Number.isFinite(inputTokens) ? inputTokens : undefined,
+    outputTokens: Number.isFinite(outputTokens) ? outputTokens : undefined,
+  });
   const content = result?.choices?.[0]?.message?.content;
   if (typeof content !== 'string' || !content.trim()) {
     throw new Error('OmniRoute response did not contain assistant text');

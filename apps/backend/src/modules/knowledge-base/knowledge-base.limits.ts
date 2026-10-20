@@ -13,10 +13,6 @@ export function getKnowledgeBaseLimits() {
     maxUploadBytes: positiveInteger('MAX_UPLOAD_MB', 75) * 1024 * 1024,
     maxExtractedChars: positiveInteger('MAX_EXTRACTED_CHARS', 5_000_000),
     maxChunks: positiveInteger('MAX_CHUNKS', 10_000),
-    dailyAiQuestionsPerInstitution: positiveInteger(
-      'AI_DAILY_QUESTION_QUOTA',
-      1_000,
-    ),
   });
 }
 

@@ -116,7 +116,10 @@ model Institution {
   loginEvents               LoginEvent[]
   credentialEmailJobs       CredentialEmailJob[]
   trustedDevices            TrustedDevice[]
-  authOtpChallenges          AuthOtpChallenge[]
+  authOtpChallenges         AuthOtpChallenge[]
+  aiQuotaPolicies           AiQuotaPolicy[]
+  aiQuotaPolicyHistory      AiQuotaPolicyHistory[]
+  aiUsageRecords            AiUsageRecord[]
 
   facultyDepartments    FacultyDepartment[]
   facultyAcademicLevels FacultyAcademicLevel[]
@@ -238,23 +241,26 @@ model User {
   courseDocuments           CourseDocument[]           @relation("UploadedCourseDocuments")
   lectures                  Lecture[]                  @relation("FacultyLectures")
 
-  facultyDepartments    FacultyDepartment[]
-  facultyAcademicLevels FacultyAcademicLevel[]
-  facultyCourses        FacultyCourse[]
-  facultyJoinRequests   FacultyJoinRequest[]
-  accountCodeRecords    AccountCode[] @relation("AccountCodeAccount")
-  createdAccountCodes   AccountCode[] @relation("AccountCodeCreator")
-  loginEvents           LoginEvent[]
-  credentialEmailJobs   CredentialEmailJob[]
-  trustedDevices        TrustedDevice[]
-  authOtpChallenges     AuthOtpChallenge[]
+  facultyDepartments      FacultyDepartment[]
+  facultyAcademicLevels   FacultyAcademicLevel[]
+  facultyCourses          FacultyCourse[]
+  facultyJoinRequests     FacultyJoinRequest[]
+  accountCodeRecords      AccountCode[]          @relation("AccountCodeAccount")
+  createdAccountCodes     AccountCode[]          @relation("AccountCodeCreator")
+  loginEvents             LoginEvent[]
+  credentialEmailJobs     CredentialEmailJob[]
+  trustedDevices          TrustedDevice[]
+  authOtpChallenges       AuthOtpChallenge[]
+  aiQuotaPoliciesApproved AiQuotaPolicy[]        @relation("AiQuotaPolicyApprover")
+  aiQuotaPolicyChanges    AiQuotaPolicyHistory[] @relation("AiQuotaHistoryActor")
+  aiUsageRecords          AiUsageRecord[]
 
   mustChangePassword Boolean @default(false) @map("must_change_password")
   tokenVersion       Int     @default(0) @map("token_version")
 
-  @@index([institutionId])
   @@unique([institutionId, username])
   @@unique([id, institutionId])
+  @@index([institutionId])
   @@index([email])
   @@index([departmentId])
   @@index([academicLevelId])
@@ -766,6 +772,71 @@ model ChatMessage {
   @@index([institutionId])
   @@index([sessionId])
   @@map("chat_messages")
+}
+
+model AiQuotaPolicy {
+  id                   String   @id @default(uuid())
+  institutionId        String   @map("institution_id")
+  studentDailyQuota    Int      @map("student_daily_quota")
+  facultyDailyQuota    Int      @map("faculty_daily_quota")
+  schoolDaysPerYear    Int      @map("school_days_per_year")
+  expectedUsagePercent Int      @map("expected_usage_percent")
+  monthlyBudgetCap     Decimal? @map("monthly_budget_cap") @db.Decimal(14, 6)
+  version              Int
+  effectiveFrom        DateTime @map("effective_from") @db.Timestamptz(6)
+  approvedBy           String   @map("approved_by")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  institution Institution            @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  approver    User                   @relation("AiQuotaPolicyApprover", fields: [approvedBy, institutionId], references: [id, institutionId], onDelete: Restrict)
+  history     AiQuotaPolicyHistory[]
+
+  @@unique([institutionId, version])
+  @@unique([id, institutionId])
+  @@index([institutionId, effectiveFrom, version])
+  @@map("ai_quota_policies")
+}
+
+model AiQuotaPolicyHistory {
+  id            String   @id @default(uuid())
+  institutionId String   @map("institution_id")
+  policyId      String   @map("policy_id")
+  version       Int
+  oldValues     Json?    @map("old_values")
+  newValues     Json     @map("new_values")
+  changedBy     String   @map("changed_by")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  institution Institution   @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  policy      AiQuotaPolicy @relation(fields: [policyId, institutionId], references: [id, institutionId], onDelete: Cascade)
+  actor       User          @relation("AiQuotaHistoryActor", fields: [changedBy, institutionId], references: [id, institutionId], onDelete: Restrict)
+
+  @@unique([institutionId, version])
+  @@index([institutionId, createdAt])
+  @@map("ai_quota_policy_history")
+}
+
+model AiUsageRecord {
+  id              String   @id @default(uuid())
+  institutionId   String   @map("institution_id")
+  userId          String   @map("user_id")
+  role            Role
+  model           String
+  inputTokens     Int?     @map("input_tokens")
+  outputTokens    Int?     @map("output_tokens")
+  costUsd         Decimal  @default(0) @map("cost_usd") @db.Decimal(14, 8)
+  reservedCostUsd Decimal  @default(0) @map("reserved_cost_usd") @db.Decimal(14, 8)
+  isEstimated     Boolean  @default(false) @map("is_estimated")
+  state           String   @default("reserved") @db.VarChar(16)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId, institutionId], references: [id, institutionId], onDelete: Cascade)
+
+  @@index([institutionId, createdAt])
+  @@index([userId, institutionId, createdAt])
+  @@index([institutionId, role, createdAt])
+  @@map("ai_usage_records")
 }
 
 model LearningIdentitySnapshot {

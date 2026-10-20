@@ -44,6 +44,11 @@ describe('AiAssistantService privacy and selected PDF sources', () => {
     searchSemantic: jest.fn(),
     getChunkSource: jest.fn(),
   };
+  const quotaService = {
+    reserve: jest.fn(),
+    settle: jest.fn(),
+    fail: jest.fn(),
+  };
   let service: AiAssistantService;
 
   beforeEach(() => {
@@ -58,6 +63,9 @@ describe('AiAssistantService privacy and selected PDF sources', () => {
     prisma.chatMessage.createMany.mockResolvedValue({ count: 2 });
     prisma.chatMessage.create.mockResolvedValue({});
     prisma.chatMessage.count.mockResolvedValue(0);
+    quotaService.reserve.mockResolvedValue('usage-1');
+    quotaService.settle.mockResolvedValue(undefined);
+    quotaService.fail.mockResolvedValue(undefined);
     prisma.$transaction.mockImplementation(
       async (callback: (tx: any) => unknown) =>
         callback({
@@ -70,7 +78,7 @@ describe('AiAssistantService privacy and selected PDF sources', () => {
     );
     knowledgeBase.searchSemantic.mockResolvedValue({ results: [] });
     knowledgeBase.getChunkSource.mockResolvedValue(source);
-    service = new AiAssistantService(prisma as any, knowledgeBase as any);
+    service = new AiAssistantService(prisma as any, knowledgeBase as any, quotaService as any);
   });
 
   it('answers from a validated selected source even when lexical retrieval finds no additional chunks', async () => {
@@ -146,26 +154,12 @@ describe('AiAssistantService privacy and selected PDF sources', () => {
     expect(prisma.chatSession.findMany).not.toHaveBeenCalled();
   });
 
-  it('enforces the configurable institution quota before contacting the model', async () => {
-    const previous = process.env.AI_DAILY_QUESTION_QUOTA;
-    process.env.AI_DAILY_QUESTION_QUOTA = '1';
-    prisma.chatMessage.count.mockResolvedValue(1);
-    try {
-      await expect(
-        service.askQuestion(
-          {
-            question: 'When does the library close?',
-            sourceChunkId: source.chunkId,
-          },
-          user,
-        ),
-      ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
-      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      expect(prisma.chatMessage.create).not.toHaveBeenCalled();
-      expect(callOmniRouteChatCompletion).not.toHaveBeenCalled();
-    } finally {
-      if (previous === undefined) delete process.env.AI_DAILY_QUESTION_QUOTA;
-      else process.env.AI_DAILY_QUESTION_QUOTA = previous;
-    }
+  it('enforces the database quota before contacting the model', async () => {
+    quotaService.reserve.mockRejectedValue({ status: HttpStatus.TOO_MANY_REQUESTS });
+    await expect(service.askQuestion({ question: 'When does the library close?', sourceChunkId: source.chunkId }, user))
+      .rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
+    expect(quotaService.reserve).toHaveBeenCalledWith(user.institutionId, user.userId, user.role, 'test/assistant-model');
+    expect(prisma.chatMessage.create).not.toHaveBeenCalled();
+    expect(callOmniRouteChatCompletion).not.toHaveBeenCalled();
   });
 });
