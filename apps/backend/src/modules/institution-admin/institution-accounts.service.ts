@@ -23,8 +23,9 @@ import { isStrongPassword } from '../auth/password-policy';
 import { EmailService } from '../auth/email.service';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
+import { getBcryptRounds } from '../../core/security/bcrypt-rounds';
 
-const BCRYPT_ROUNDS = 12;
+const BCRYPT_ROUNDS = getBcryptRounds();
 
 const ACCOUNT_SELECT = {
   id: true,

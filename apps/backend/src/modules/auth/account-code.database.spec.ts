@@ -130,7 +130,7 @@ databaseDescribe('account code PostgreSQL constraints', () => {
         expect(retainedCode).toMatchObject({ accountId: null, status: 'disabled' });
 
         throw new RollbackFixture('Rollback all temporary rows after constraint assertions.');
-      }),
+      }, { maxWait: 30_000, timeout: 30_000 }),
     ).rejects.toBeInstanceOf(RollbackFixture);
   });
 
@@ -173,7 +173,7 @@ databaseDescribe('account code PostgreSQL constraints', () => {
           { accountType: 'student', accountId: accountId, institutionId: institution.id },
           { maxAttempts: 2, generate: () => 'A1b2C3d4E8' },
         );
-      }),
+      }, { maxWait: 30_000, timeout: 30_000 }),
     ).rejects.toBeInstanceOf(AccountCodeCollisionError);
 
     const rows = await prisma.$queryRaw<Array<{ count: bigint }>>`

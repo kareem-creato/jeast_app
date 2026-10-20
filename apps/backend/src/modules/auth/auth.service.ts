@@ -37,12 +37,13 @@ import { ACCOUNT_CODE_REGEX } from './account-code';
 import { isStrongPassword } from './password-policy';
 import { getAuthLimits } from './auth-limits';
 import { OtpLoginService } from './otp-login.service';
+import { getBcryptRounds } from '../../core/security/bcrypt-rounds';
 
+const BCRYPT_ROUNDS = getBcryptRounds();
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   crypto.randomBytes(32).toString('hex'),
-  12,
+  BCRYPT_ROUNDS,
 );
-const BCRYPT_ROUNDS = 12;
 const INVALID_CREDENTIALS = 'بيانات الدخول غير صحيحة';
 
 type LoginContext = { ip?: string; userAgent?: string };
@@ -525,7 +526,7 @@ export class AuthService {
       );
     }
 
-    const passwordHash = await bcrypt.hash(dto.adminPassword, 10);
+    const passwordHash = await bcrypt.hash(dto.adminPassword, BCRYPT_ROUNDS);
 
     let result: any;
     try {
@@ -613,7 +614,7 @@ export class AuthService {
       );
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
 
     let facultyUser;
     try {
@@ -700,7 +701,7 @@ export class AuthService {
       );
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
 
     const studentUser = await this.prisma.user.create({
       data: {
@@ -770,7 +771,7 @@ export class AuthService {
     }
 
     const normalizedEmail = dto.email.trim().toLowerCase();
-    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
     const role = dto.role || Role.STUDENT;
 
     const user = await this.prisma.user.create({
@@ -825,7 +826,7 @@ export class AuthService {
     }
 
     const otpNumber = crypto.randomInt(100000, 999999).toString();
-    const otpHash = await bcrypt.hash(otpNumber, 10);
+    const otpHash = await bcrypt.hash(otpNumber, BCRYPT_ROUNDS);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes expiry
 
     await this.prisma.user.update({
@@ -923,7 +924,7 @@ export class AuthService {
       where: { id: user.id },
       data: {
         institutionalEmailPending: email,
-        institutionalEmailOtpHash: await bcrypt.hash(otp, 10),
+        institutionalEmailOtpHash: await bcrypt.hash(otp, BCRYPT_ROUNDS),
         institutionalEmailOtpExpires: new Date(Date.now() + 10 * 60 * 1000),
       },
     });
@@ -1001,7 +1002,7 @@ export class AuthService {
       where: { id: user.institutionId },
       data: {
         organizationEmailPending: email,
-        organizationEmailOtpHash: await bcrypt.hash(otp, 10),
+        organizationEmailOtpHash: await bcrypt.hash(otp, BCRYPT_ROUNDS),
         organizationEmailOtpExpires: new Date(Date.now() + 10 * 60 * 1000),
       },
     });

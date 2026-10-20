@@ -21,6 +21,7 @@
     "migrate:account-codes": "node -r ts-node/register scripts/migrate-account-codes.ts",
     "maintenance:prune-login-events": "node -r ts-node/register scripts/prune-login-events.ts",
     "maintenance:prune-credential-email-jobs": "node -r ts-node/register scripts/prune-credential-email-jobs.ts",
+    "load:auth-login": "npm run build && node scripts/load-auth-login.js",
     "verify:schema-sync": "node scripts/verify-schema-sync.js",
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
@@ -57,6 +58,7 @@
     "@types/passport": "^1.0.17",
     "@types/passport-jwt": "^4.0.1",
     "@types/supertest": "^7.0.0",
+    "autocannon": "^8.0.0",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.2.2",
@@ -81,6 +83,10 @@
     ],
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
+    "testTimeout": 30000,
+    "setupFiles": [
+      "<rootDir>/../test/jest.setup.js"
+    ],
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },

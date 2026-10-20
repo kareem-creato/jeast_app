@@ -24,8 +24,8 @@ function config() {
     outputPrice: envNumber('AI_OUTPUT_TOKEN_PRICE_USD_PER_MILLION', 0.4),
     avgInput: envNumber('AI_AVG_INPUT_TOKENS_PER_QUESTION', 2000),
     avgOutput: envNumber('AI_AVG_OUTPUT_TOKENS_PER_QUESTION', 1000),
-    maxStudent: envNumber('PLATFORM_MAX_STUDENT_QUOTA', 1000),
-    maxFaculty: envNumber('PLATFORM_MAX_FACULTY_QUOTA', 500),
+    maxStudent: envNumber('PLATFORM_MAX_STUDENT_QUOTA', 10),
+    maxFaculty: envNumber('PLATFORM_MAX_FACULTY_QUOTA', 30),
   };
 }
 function questionCost(input: number, output: number, c = config()) {

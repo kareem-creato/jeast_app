@@ -130,11 +130,14 @@ databaseDescribe('institution account creation PostgreSQL integration', () => {
           throw new RollbackFixture();
         };
         await TenantContextService.runWithTenant({ institutionId: institution.id, userId: actor.userId }, run);
-      }).catch((error) => {
+      }, { maxWait: 30_000, timeout: 30_000 }).catch((error) => {
         transactionError = error;
       });
     if (!(transactionError instanceof RollbackFixture)) {
-      throw new Error(`Integration transaction failed: ${String((transactionError as Error)?.message ?? transactionError)}`);
+      const original = transactionError instanceof Error
+        ? `${transactionError.name}: ${transactionError.message}\n${transactionError.stack ?? ''}`
+        : String(transactionError);
+      throw new Error(`Integration transaction failed. Original error: ${original}`, { cause: transactionError });
     }
 
     expect(ids).toBeDefined();

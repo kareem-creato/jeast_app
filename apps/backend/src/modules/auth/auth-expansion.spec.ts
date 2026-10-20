@@ -5,6 +5,7 @@ import { PrismaService } from '../../core/database/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { getBcryptRounds } from '../../core/security/bcrypt-rounds';
 
 describe('AuthService Expansion (Email OTP & Security)', () => {
   let authService: AuthService;
@@ -59,7 +60,7 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
 
   it('verifyOtp marks email as verified and purges OTP hash to prevent replay attacks', async () => {
     const rawOtp = '123456';
-    const otpHash = await bcrypt.hash(rawOtp, 10);
+    const otpHash = await bcrypt.hash(rawOtp, getBcryptRounds());
     const validExpiry = new Date(Date.now() + 5 * 60 * 1000); // 5 mins in future
 
     prismaService.user.findUnique.mockResolvedValueOnce({
@@ -82,7 +83,7 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
   });
 
   it('verifyOtp rejects invalid or expired OTP codes', async () => {
-    const otpHash = await bcrypt.hash('123456', 10);
+    const otpHash = await bcrypt.hash('123456', getBcryptRounds());
     const expiredTime = new Date(Date.now() - 60 * 1000); // 1 min in past
 
     prismaService.user.findUnique.mockResolvedValueOnce({
@@ -107,7 +108,7 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
     const sentOtp = emailService.sendOtpEmail.mock.calls[0][1];
     prismaService.user.findUnique.mockResolvedValueOnce({
       ...secondAccount,
-      emailOtpHash: await bcrypt.hash(sentOtp, 10),
+      emailOtpHash: await bcrypt.hash(sentOtp, getBcryptRounds()),
       emailOtpExpires: new Date(Date.now() + 5 * 60 * 1000),
     });
     await authService.verifyOtp('user-2', { otp: sentOtp });

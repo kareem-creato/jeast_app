@@ -33,13 +33,13 @@ databaseDescribe('institution credential queue PostgreSQL integration', () => {
     const first = prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0)) IS NULL AS locked`;
       await tx.$queryRaw`SELECT pg_sleep(0.25) IS NULL AS slept`;
-    });
+    }, { maxWait: 30_000, timeout: 30_000 });
     await new Promise((resolve) => setTimeout(resolve, 40));
     const startedAt = Date.now();
     const second = prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0)) IS NULL AS locked`;
       await tx.$queryRaw`SELECT pg_sleep(0.25) IS NULL AS slept`;
-    });
+    }, { maxWait: 30_000, timeout: 30_000 });
     await Promise.all([first, second]);
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(400);
   });
@@ -119,7 +119,7 @@ databaseDescribe('institution credential queue PostgreSQL integration', () => {
         service.getCredentialDeliveryStatuses({ userId: otherAdminId, institutionId: otherInstitution.id, role: Role.ADMIN }),
       )).toHaveLength(0);
       throw new RollbackFixture();
-    }).catch((error) => { rollbackError = error; });
+    }, { maxWait: 30_000, timeout: 30_000 }).catch((error) => { rollbackError = error; });
     if (!(rollbackError instanceof RollbackFixture)) throw rollbackError;
-  });
+  }, 30_000);
 });

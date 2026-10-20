@@ -63,7 +63,7 @@ databaseDescribe('authentication PostgreSQL integration', () => {
           });
           const studentId = randomUUID();
           const adminId = randomUUID();
-          const passwordHash = await bcrypt.hash(password, 12);
+          const passwordHash = await bcrypt.hash(password, 4);
           await tx.$executeRaw`
         INSERT INTO "users" ("id", "email", "passwordHash", "name", "role", "status", "institutionId", "must_change_password", "updatedAt")
         VALUES

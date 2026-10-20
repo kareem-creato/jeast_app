@@ -11,6 +11,7 @@ import { EmailService } from './email.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { JwtStrategy } from './jwt.strategy';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { getBcryptRounds } from '../../core/security/bcrypt-rounds';
 
 describe('Authentication stage 3B', () => {
   const institution = { id: 'inst-a', slug: 'inst-a', name: 'Institution A' };
@@ -60,7 +61,7 @@ describe('Authentication stage 3B', () => {
     prisma.loginEvent.count.mockResolvedValue(0);
     prisma.loginEvent.create.mockResolvedValue({ id: 'event-a' });
     prisma.loginEvent.update.mockResolvedValue({});
-    baseAccount.passwordHash = await bcrypt.hash('CorrectStrong123!', 12);
+    baseAccount.passwordHash = await bcrypt.hash('CorrectStrong123!', getBcryptRounds());
     auth = new AuthService(
       prisma as PrismaService,
       jwt as unknown as JwtService,
