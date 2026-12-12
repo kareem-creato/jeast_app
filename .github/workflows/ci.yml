@@ -1,0 +1,86 @@
+# Static-only CI. No DATABASE_URL, JWT_SECRET, API keys, production URLs,
+# devices, database services, deployment steps, or secret-backed env vars.
+# DB-tagged Jest suites remain skipped by their existing TEST_DATABASE_URL gates.
+name: Static checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend static checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Node version from backend package context
+        id: node-version
+        shell: bash
+        working-directory: .
+        run: |
+          version=$(node -e "const p=require('./apps/backend/package.json'); const v=(p.engines && p.engines.node) || '20'; process.stdout.write(String(v))")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node with lockfile cache
+        if: hashFiles('apps/backend/package-lock.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.node-version.outputs.version }}
+          cache: npm
+          cache-dependency-path: apps/backend/package-lock.json
+
+      - name: Set up Node without lockfile cache
+        if: hashFiles('apps/backend/package-lock.json') == ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.node-version.outputs.version }}
+
+      # The existing postinstall script runs `prisma generate`.
+      - name: Install backend dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build backend
+        run: npm run build
+
+      - name: Run backend tests
+        run: npm test -- --runInBand
+
+  flutter:
+    name: Flutter static checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # Resolve the checked-in pubspec.lock so the gates below can use --no-pub.
+      - name: Resolve locked Dart packages
+        run: flutter pub get
+
+      - name: Analyze Flutter app
+        run: flutter analyze --no-pub
+
+      - name: Run Flutter tests
+        run: flutter test --no-pub

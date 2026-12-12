@@ -1,18 +1,27 @@
 import { TenantContextService } from '../src/core/tenancy/tenant-context.service';
-import { validateSchemaTenancy, createTenantPrismaClient } from '../src/core/tenancy/tenant.extension';
+import {
+  validateSchemaTenancy,
+  createTenantPrismaClient,
+} from '../src/core/tenancy/tenant.extension';
 
 describe('Multi-Tenancy Security & Data Isolation Tests', () => {
   describe('TenantContextService & AsyncLocalStorage Isolation', () => {
     it('should maintain distinct institutionId context across asynchronous request scopes', async () => {
-      const resultA = await TenantContextService.runWithTenant({ institutionId: 'inst_alpha' }, async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        return TenantContextService.getTenantId();
-      });
+      const resultA = await TenantContextService.runWithTenant(
+        { institutionId: 'inst_alpha' },
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return TenantContextService.getTenantId();
+        },
+      );
 
-      const resultB = await TenantContextService.runWithTenant({ institutionId: 'inst_beta' }, async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        return TenantContextService.getTenantId();
-      });
+      const resultB = await TenantContextService.runWithTenant(
+        { institutionId: 'inst_beta' },
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return TenantContextService.getTenantId();
+        },
+      );
 
       expect(resultA).toBe('inst_alpha');
       expect(resultB).toBe('inst_beta');
@@ -34,28 +43,31 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
       };
 
       // Simulate extended client behavior for Tenant A ('inst_alpha')
-      await TenantContextService.runWithTenant({ institutionId: 'inst_alpha' }, async () => {
-        const tenantId = TenantContextService.getTenantId();
+      await TenantContextService.runWithTenant(
+        { institutionId: 'inst_alpha' },
+        async () => {
+          const tenantId = TenantContextService.getTenantId();
 
-        // Simulate query options where attacker passes institutionId = 'inst_beta' manually in query
-        const attackerInputArgs = {
-          where: {
-            id: 'user_target_100',
-            institutionId: 'inst_beta', // Attempted cross-tenant access!
-          },
-        };
-
-        // Apply tenant filter logic (mirroring tenant.extension.ts)
-        const queryArgs = { ...attackerInputArgs };
-        if (tenantId) {
-          queryArgs.where = {
-            ...queryArgs.where,
-            institutionId: tenantId, // Overridden by central security layer!
+          // Simulate query options where attacker passes institutionId = 'inst_beta' manually in query
+          const attackerInputArgs = {
+            where: {
+              id: 'user_target_100',
+              institutionId: 'inst_beta', // Attempted cross-tenant access!
+            },
           };
-        }
 
-        await mockQueryRunner(queryArgs);
-      });
+          // Apply tenant filter logic (mirroring tenant.extension.ts)
+          const queryArgs = { ...attackerInputArgs };
+          if (tenantId) {
+            queryArgs.where = {
+              ...queryArgs.where,
+              institutionId: tenantId, // Overridden by central security layer!
+            };
+          }
+
+          await mockQueryRunner(queryArgs);
+        },
+      );
 
       // Assert that institutionId was forced to 'inst_alpha' and tampered 'inst_beta' was neutralized
       expect(executedArgs.where.institutionId).toBe('inst_alpha');
@@ -69,8 +81,22 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
         datamodel: {
           models: [
             { name: 'Institution', fields: [{ name: 'id' }, { name: 'name' }] },
-            { name: 'User', fields: [{ name: 'id' }, { name: 'email' }, { name: 'institutionId' }] },
-            { name: 'Course', fields: [{ name: 'id' }, { name: 'title' }, { name: 'institutionId' }] },
+            {
+              name: 'User',
+              fields: [
+                { name: 'id' },
+                { name: 'email' },
+                { name: 'institutionId' },
+              ],
+            },
+            {
+              name: 'Course',
+              fields: [
+                { name: 'id' },
+                { name: 'title' },
+                { name: 'institutionId' },
+              ],
+            },
           ],
         },
       };
@@ -83,8 +109,14 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
         datamodel: {
           models: [
             { name: 'Institution', fields: [{ name: 'id' }] },
-            { name: 'User', fields: [{ name: 'id' }, { name: 'institutionId' }] },
-            { name: 'LeakedTable', fields: [{ name: 'id' }, { name: 'secretData' }] }, // Missing institutionId!
+            {
+              name: 'User',
+              fields: [{ name: 'id' }, { name: 'institutionId' }],
+            },
+            {
+              name: 'LeakedTable',
+              fields: [{ name: 'id' }, { name: 'secretData' }],
+            }, // Missing institutionId!
           ],
         },
       };

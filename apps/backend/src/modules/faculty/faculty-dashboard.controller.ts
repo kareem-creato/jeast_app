@@ -1,4 +1,12 @@
-import { Controller, Get, Param, UseGuards, Req, Patch, Body } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  UseGuards,
+  Req,
+  Patch,
+  Body,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { FacultyDashboardService } from './faculty-dashboard.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -12,7 +20,9 @@ import { UpdateFacultyCoursePermissionsDto } from '../assessments/dto/assessment
 export class FacultyDashboardController {
   constructor(private readonly facultyService: FacultyDashboardService) {}
 
-  @ApiOperation({ summary: 'عرض الداشبورد والملخص الإحصائي الخاص بعضو هيئة التدريس' })
+  @ApiOperation({
+    summary: 'عرض الداشبورد والملخص الإحصائي الخاص بعضو هيئة التدريس',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.FACULTY, Role.ADMIN)
@@ -21,7 +31,9 @@ export class FacultyDashboardController {
     return this.facultyService.getDashboardSummary(req.user);
   }
 
-  @ApiOperation({ summary: 'عرض قائمة المواد المكلف بتدريسها عضو هيئة التدريس' })
+  @ApiOperation({
+    summary: 'عرض قائمة المواد المكلف بتدريسها عضو هيئة التدريس',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.FACULTY, Role.ADMIN)
@@ -30,7 +42,10 @@ export class FacultyDashboardController {
     return this.facultyService.getMyCourses(req.user);
   }
 
-  @ApiOperation({ summary: 'عرض تفاصيل مادة محددة مع الطلاب واللوائح والمستندات والتقييمات والمحاضرات' })
+  @ApiOperation({
+    summary:
+      'عرض تفاصيل مادة محددة مع الطلاب واللوائح والمستندات والتقييمات والمحاضرات',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.FACULTY, Role.ADMIN)
@@ -48,7 +63,10 @@ export class FacultyDashboardController {
     return this.facultyService.getCourseDetails(id, req.user);
   }
 
-  @ApiOperation({ summary: 'إدارة صلاحيات أعضاء هيئة التدريس المساعدين في مقرر يقوده عضو هيئة التدريس الحالي' })
+  @ApiOperation({
+    summary:
+      'إدارة صلاحيات أعضاء هيئة التدريس المساعدين في مقرر يقوده عضو هيئة التدريس الحالي',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.FACULTY)
@@ -59,7 +77,11 @@ export class FacultyDashboardController {
     @Body() dto: UpdateFacultyCoursePermissionsDto,
     @Req() req: any,
   ) {
-    return this.facultyService.updateCourseFacultyPermissions(courseId, facultyId, dto, req.user);
+    return this.facultyService.updateCourseFacultyPermissions(
+      courseId,
+      facultyId,
+      dto,
+      req.user,
+    );
   }
 }
-

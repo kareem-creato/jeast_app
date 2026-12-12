@@ -1,25 +1,38 @@
 import { TenantContextService } from './tenant-context.service';
 import { validateSchemaTenancy } from './tenant.extension';
 import { AiAssistantPrivacyGuard } from '../../modules/ai-assistant/ai-assistant-privacy.guard';
-import { ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import {
+  ForbiddenException,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+import { Prisma, Role } from '@prisma/client';
 import { DepartmentsService } from '../../modules/academic-structure/departments.service';
 import { AcademicLevelsService } from '../../modules/academic-structure/academic-levels.service';
 import { InstitutionAdminService } from '../../modules/institution-admin/institution-admin.service';
-import { ReportsService, getOmniRouteModel } from '../../modules/reports/reports.service';
+import {
+  ReportsService,
+  getOmniRouteModel,
+} from '../../modules/reports/reports.service';
 
 describe('Multi-Tenancy Security & Data Isolation Tests', () => {
   describe('TenantContextService & AsyncLocalStorage Isolation', () => {
     it('should maintain distinct institutionId context across asynchronous request scopes', async () => {
-      const resultA = await TenantContextService.runWithTenant({ institutionId: 'inst_alpha' }, async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        return TenantContextService.getTenantId();
-      });
+      const resultA = await TenantContextService.runWithTenant(
+        { institutionId: 'inst_alpha' },
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return TenantContextService.getTenantId();
+        },
+      );
 
-      const resultB = await TenantContextService.runWithTenant({ institutionId: 'inst_beta' }, async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        return TenantContextService.getTenantId();
-      });
+      const resultB = await TenantContextService.runWithTenant(
+        { institutionId: 'inst_beta' },
+        async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return TenantContextService.getTenantId();
+        },
+      );
 
       expect(resultA).toBe('inst_alpha');
       expect(resultB).toBe('inst_beta');
@@ -35,26 +48,29 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
         return [];
       };
 
-      await TenantContextService.runWithTenant({ institutionId: 'inst_alpha' }, async () => {
-        const tenantId = TenantContextService.getTenantId();
+      await TenantContextService.runWithTenant(
+        { institutionId: 'inst_alpha' },
+        async () => {
+          const tenantId = TenantContextService.getTenantId();
 
-        const attackerInputArgs = {
-          where: {
-            id: 'user_target_100',
-            institutionId: 'inst_beta',
-          },
-        };
-
-        const queryArgs = { ...attackerInputArgs };
-        if (tenantId) {
-          queryArgs.where = {
-            ...queryArgs.where,
-            institutionId: tenantId,
+          const attackerInputArgs = {
+            where: {
+              id: 'user_target_100',
+              institutionId: 'inst_beta',
+            },
           };
-        }
 
-        await mockQueryRunner(queryArgs);
-      });
+          const queryArgs = { ...attackerInputArgs };
+          if (tenantId) {
+            queryArgs.where = {
+              ...queryArgs.where,
+              institutionId: tenantId,
+            };
+          }
+
+          await mockQueryRunner(queryArgs);
+        },
+      );
 
       expect(executedArgs.where.institutionId).toBe('inst_alpha');
       expect(executedArgs.where.institutionId).not.toBe('inst_beta');
@@ -75,7 +91,9 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
       const departmentsService = new DepartmentsService(mockPrisma);
       const adminA = { institutionId: 'inst_alpha', role: Role.ADMIN };
 
-      await expect(departmentsService.getDepartmentById('dept_beta_101', adminA)).rejects.toThrow(NotFoundException);
+      await expect(
+        departmentsService.getDepartmentById('dept_beta_101', adminA),
+      ).rejects.toThrow(NotFoundException);
     });
 
     it('should reject creating AcademicLevel if target Department belongs to another Institution', async () => {
@@ -154,13 +172,17 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
         reports: 'OMNIROUTE_MODEL_REPORTS',
         learning_identity: 'OMNIROUTE_MODEL_LEARNING_IDENTITY',
       } as const;
-      const originals = Object.values(variables).map((name) => process.env[name]);
+      const originals = Object.values(variables).map(
+        (name) => process.env[name],
+      );
       (Object.entries(variables) as [keyof typeof variables, string][]).forEach(
         ([job, variable], index) => {
           process.env[variable] = `test/${job}-model`;
           expect(getOmniRouteModel(job)).toBe(`test/${job}-model`);
           delete process.env[variable];
-          expect(() => getOmniRouteModel(job)).toThrow(`${variable} is required`);
+          expect(() => getOmniRouteModel(job)).toThrow(
+            `${variable} is required`,
+          );
           if (originals[index] === undefined) delete process.env[variable];
           else process.env[variable] = originals[index];
         },
@@ -178,7 +200,7 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
             user: { userId, role: userRole, institutionId: 'inst_alpha' },
           }),
         }),
-      } as any);
+      }) as any;
 
     it('should allow STUDENT role access to AI Assistant private data', () => {
       const context = mockExecutionContext(Role.STUDENT);
@@ -192,19 +214,46 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
 
     it('should throw ForbiddenException (403) if INSTITUTION ADMIN attempts access to Student Private AI Data', () => {
       const context = mockExecutionContext(Role.ADMIN);
-      expect(() => privacyGuard.canActivate(context)).toThrow(ForbiddenException);
+      expect(() => privacyGuard.canActivate(context)).toThrow(
+        ForbiddenException,
+      );
     });
   });
 
   describe('Schema Multi-Tenancy Compliance Assertion (validateSchemaTenancy)', () => {
-    it('should pass schema validation when all non-global entity models contain institutionId', () => {
+    it('should pass schema validation when global models are exempt and all other models contain institutionId', () => {
       const validDmmf: any = {
         datamodel: {
           models: [
             { name: 'Institution', fields: [{ name: 'id' }, { name: 'name' }] },
-            { name: 'User', fields: [{ name: 'id' }, { name: 'email' }, { name: 'institutionId' }] },
-            { name: 'Department', fields: [{ name: 'id' }, { name: 'name' }, { name: 'institutionId' }] },
-            { name: 'AcademicLevel', fields: [{ name: 'id' }, { name: 'name' }, { name: 'institutionId' }] },
+            {
+              name: 'User',
+              fields: [
+                { name: 'id' },
+                { name: 'email' },
+                { name: 'institutionId' },
+              ],
+            },
+            {
+              name: 'Department',
+              fields: [
+                { name: 'id' },
+                { name: 'name' },
+                { name: 'institutionId' },
+              ],
+            },
+            {
+              name: 'AcademicLevel',
+              fields: [
+                { name: 'id' },
+                { name: 'name' },
+                { name: 'institutionId' },
+              ],
+            },
+            { name: 'RateLimitCounter', fields: [{ name: 'id' }] },
+            { name: 'OtpSendAttempt', fields: [{ name: 'id' }] },
+            { name: 'OtpRecoveryProof', fields: [{ name: 'id' }] },
+            { name: 'OtpRecoveryAudit', fields: [{ name: 'id' }] },
           ],
         },
       };
@@ -217,13 +266,48 @@ describe('Multi-Tenancy Security & Data Isolation Tests', () => {
         datamodel: {
           models: [
             { name: 'Institution', fields: [{ name: 'id' }] },
-            { name: 'User', fields: [{ name: 'id' }, { name: 'institutionId' }] },
-            { name: 'LeakedTable', fields: [{ name: 'id' }, { name: 'secretData' }] },
+            { name: 'RateLimitCounter', fields: [{ name: 'id' }] },
+            {
+              name: 'User',
+              fields: [{ name: 'id' }, { name: 'institutionId' }],
+            },
+            {
+              name: 'LeakedTable',
+              fields: [{ name: 'id' }, { name: 'secretData' }],
+            },
           ],
         },
       };
 
-      expect(() => validateSchemaTenancy(invalidDmmf)).toThrow(/MultiTenancy Schema Violation.*LeakedTable/);
+      let thrown: Error | undefined;
+      try {
+        validateSchemaTenancy(invalidDmmf);
+      } catch (error) {
+        thrown = error as Error;
+      }
+
+      expect(thrown).toBeInstanceOf(Error);
+      expect(thrown?.message).toMatch(
+        /MultiTenancy Schema Violation.*LeakedTable/,
+      );
+      expect(thrown?.message).not.toContain('RateLimitCounter');
+    });
+  });
+
+  describe('Generated Prisma DMMF validation', () => {
+    it('validates the actual regenerated client DMMF including OTP recovery models', () => {
+      const modelNames = (Prisma.dmmf.datamodel.models ?? []).map(
+        (model: { name: string }) => model.name,
+      );
+
+      expect(modelNames).toEqual(
+        expect.arrayContaining([
+          'OtpSendAttempt',
+          'OtpRecoveryProof',
+          'OtpRecoveryAudit',
+        ]),
+      );
+      expect(() => validateSchemaTenancy(Prisma.dmmf)).not.toThrow();
     });
   });
 });

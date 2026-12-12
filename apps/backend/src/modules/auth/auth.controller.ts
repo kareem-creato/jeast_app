@@ -20,7 +20,11 @@ import {
 import {
   RegisterInstitutionDto,
   RegisterFacultyDto,
+  ReapplyFacultyDto,
   RegisterStudentDto,
+  VerifyInstitutionRegistrationDto,
+  ResendStudentRegistrationOtpDto,
+  VerifyStudentRegistrationDto,
 } from './dto/registration.dto';
 import {
   SendOtpDto,
@@ -30,18 +34,27 @@ import {
   LinkEmailDto,
   VerifyLinkEmailDto,
 } from './dto/auth-expansion.dto';
-import { AllowOtpPending, AllowPasswordChange, JwtAuthGuard } from './jwt-auth.guard';
+import {
+  AllowOtpPending,
+  AllowPasswordChange,
+  JwtAuthGuard,
+  Public,
+} from './jwt-auth.guard';
 import { OtpLoginService } from './otp-login.service';
 import { VerifyLoginOtpDto } from './dto/auth-expansion.dto';
 
 @ApiTags('Authentication & Authorization')
 @Controller('auth')
 export class AuthController {
-  constructor(private authService: AuthService, private otpLoginService: OtpLoginService) {}
+  constructor(
+    private authService: AuthService,
+    private otpLoginService: OtpLoginService,
+  ) {}
 
   @ApiOperation({
     summary: 'تسجيل الدخول مع تحديد institutionSlug وتوليد JWT Token',
   })
+  @Public()
   @UsePipes(
     new ValidationPipe({
       whitelist: true,
@@ -60,6 +73,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'تسجيل دخول مسؤول المؤسسة بالبريد الشخصي وكلمة المرور',
   })
+  @Public()
   @UsePipes(
     new ValidationPipe({
       whitelist: true,
@@ -81,10 +95,19 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @AllowOtpPending()
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Post('login/verify-otp')
   async verifyLoginOtp(@Req() req: any, @Body() dto: VerifyLoginOtpDto) {
-    return this.otpLoginService.verify(req.user, dto.code, { ip: req.ip, userAgent: req.headers['user-agent'] });
+    return this.otpLoginService.verify(req.user, dto.code, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
   @ApiBearerAuth()
@@ -92,7 +115,10 @@ export class AuthController {
   @AllowOtpPending()
   @Post('login/resend-otp')
   async resendLoginOtp(@Req() req: any) {
-    return this.otpLoginService.resend(req.user, { ip: req.ip, userAgent: req.headers['user-agent'] });
+    return this.otpLoginService.resend(req.user, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
   @ApiBearerAuth()
@@ -129,33 +155,86 @@ export class AuthController {
 
   @ApiOperation({
     summary:
-      'إنشاء حساب جديد للمؤسسة التعليمية وإنشاء حساب مسؤول المؤسسة (Atomic Transaction)',
+      'طلب إنشاء مؤسسة جديدة؛ يتطلب تفعيل البريد قبل إصدار صلاحيات المسؤول',
   })
+  @Public()
   @Post('register/institution')
   async registerInstitution(@Body() dto: RegisterInstitutionDto) {
     return this.authService.registerInstitution(dto);
   }
 
   @ApiOperation({
+    summary: 'تفعيل حساب مسؤول المؤسسة عبر رمز البريد وتسليم الجلسة',
+  })
+  @Public()
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
+  @Post('register/institution/verify-otp')
+  async verifyInstitutionRegistration(
+    @Body() dto: VerifyInstitutionRegistrationDto,
+    @Req() req: any,
+  ) {
+    return this.authService.verifyInstitutionRegistration(dto, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+  }
+
+  @ApiOperation({
     summary: 'تقديم طلب تسجيل وتكليف جديد لعضو هيئة التدريس (Pending Approval)',
   })
+  @Public()
   @Post('register/faculty')
   async registerFaculty(@Body() dto: RegisterFacultyDto) {
     return this.authService.registerFaculty(dto);
   }
 
   @ApiOperation({
+    summary: 'إعادة تقديم طلب عضو هيئة تدريس مرفوض باستخدام الحساب نفسه',
+  })
+  @Public()
+  @Post('register/faculty/reapply')
+  async reapplyFaculty(@Body() dto: ReapplyFacultyDto) {
+    return this.authService.reapplyFaculty(dto);
+  }
+
+  @ApiOperation({
     summary:
       'تسجيل حساب طالب جديد وتسكينه في القسم والسنة الدراسية مع التحقق الحتمي من التبعية',
   })
+  @Public()
   @Post('register/student')
   async registerStudent(@Body() dto: RegisterStudentDto) {
     return this.authService.registerStudent(dto);
   }
 
+  @ApiOperation({ summary: 'إعادة إرسال رمز تحقق تسجيل الطالب' })
+  @Public()
+  @Post('register/student/resend-otp')
+  async resendStudentRegistrationOtp(
+    @Body() dto: ResendStudentRegistrationOtpDto,
+  ) {
+    return this.authService.resendStudentRegistrationOtp(dto);
+  }
+
+  @ApiOperation({
+    summary: 'توثيق بريد الطالب بعد التسجيل الذاتي وإصدار الجلسة الكاملة',
+  })
+  @Public()
+  @Post('register/student/verify-otp')
+  async verifyStudentRegistration(@Body() dto: VerifyStudentRegistrationDto) {
+    return this.authService.verifyStudentRegistration(dto);
+  }
+
   @ApiOperation({
     summary: 'التسجيل العام للمستخدمين (Legacy Compatibility Endpoint)',
   })
+  @Public()
   @Post('register')
   async register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
@@ -220,6 +299,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'تسجيل الدخول / إنشاء حساب عبر Google OAuth ID Token الحقيقي',
   })
+  @Public()
   @Post('google')
   async googleAuth(@Body() dto: GoogleAuthDto, @Req() req: any) {
     return this.authService.googleAuth(dto, {
@@ -247,9 +327,19 @@ export class AuthController {
   @ApiOperation({
     summary: 'قائمة المؤسسات التعليمية المتاحة لاختيار الـ institutionSlug',
   })
+  @Public()
   @Get('institutions')
   async getInstitutions() {
     return this.authService.getInstitutions();
+  }
+
+  @ApiOperation({
+    summary: 'بيانات التسجيل العامة لمؤسسة محددة بالـ slug (أقسام ومستويات فقط)',
+  })
+  @Public()
+  @Get('registration-metadata/:institutionSlug')
+  async getRegistrationMetadata(@Param('institutionSlug') slug: string) {
+    return this.authService.getRegistrationMetadata(slug);
   }
 
   @ApiOperation({ summary: 'استرجاع معلومات المستخدم الحالي والتوكن النشط' })

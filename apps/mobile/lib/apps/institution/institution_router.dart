@@ -122,7 +122,13 @@ final institutionRouterStateProvider = Provider<GoRouter>((ref) {
             : '/change-password';
       }
 
-      if (authState.otpPending) return state.matchedLocation == '/login-otp' ? null : '/login-otp';
+      if (authState.registrationOtpPending) {
+        return isRegister ? null : '/institution-register';
+      }
+
+      if (authState.otpPending) {
+        return state.matchedLocation == '/login-otp' ? null : '/login-otp';
+      }
 
       if (!authState.isAuthenticated) {
         if (!isSplash && !isLogin && !isRegister && state.matchedLocation != '/login-otp') {

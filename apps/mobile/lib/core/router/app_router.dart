@@ -14,6 +14,7 @@ import '../../features/admin/presentation/admin_course_management_screen.dart';
 import '../../features/profile/presentation/user_profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/auth/providers/auth_provider.dart';
+import '../../features/auth/domain/user_role.dart';
 import '../../features/auth/presentation/change_password_screen.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -108,6 +109,30 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
 
       final loggingIn = state.matchedLocation == '/';
+      final location = state.matchedLocation;
+
+      // The legacy combined shell is dev-only, but if it is ever launched it
+      // must not allow one role to open another role's screens.
+      if (authState.isAuthenticated) {
+        if ((location == '/student-home' || location == '/student-status') &&
+            authState.role != UserRole.student) {
+          return '/dashboard';
+        }
+        if ((location == '/faculty-home' || location == '/faculty-lectures') &&
+            authState.role != UserRole.faculty) {
+          return '/dashboard';
+        }
+        if (const {
+          '/institution',
+          '/institution-home',
+          '/admin-scheduling',
+          '/admin-courses',
+          '/knowledge-upload',
+        }.contains(location) &&
+            authState.role != UserRole.admin) {
+          return '/dashboard';
+        }
+      }
 
       if (authState.isAuthenticated && authState.mustChangePassword) {
         return state.matchedLocation == '/change-password'

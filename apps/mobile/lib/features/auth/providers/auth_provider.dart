@@ -7,11 +7,19 @@ import '../../../core/storage/secure_storage_service.dart';
 import '../domain/user_role.dart';
 import '../domain/auth_validation.dart';
 
+enum RegistrationOtpKind { institution, email }
+
 class AuthState {
   final bool isInitialized;
   final bool isAuthenticated;
   final bool mustChangePassword;
   final bool otpPending;
+  final bool registrationOtpPending;
+  final RegistrationOtpKind registrationOtpKind;
+  final String? pendingRegistrationEmail;
+  final String? pendingRegistrationSlug;
+  /// TASK-1D-R7: safe registration reference for THIS account (no OTP stored).
+  final String? registrationReference;
   final bool isLoading;
   final String? errorMessage;
   final String? token;
@@ -34,6 +42,11 @@ class AuthState {
     required this.isAuthenticated,
     this.mustChangePassword = false,
     this.otpPending = false,
+    this.registrationOtpPending = false,
+    this.registrationOtpKind = RegistrationOtpKind.email,
+    this.pendingRegistrationEmail,
+    this.pendingRegistrationSlug,
+    this.registrationReference,
     this.isLoading = false,
     this.errorMessage,
     this.token,
@@ -66,7 +79,7 @@ class AuthState {
     organizationEmailVerified: false,
     userName: null,
     role: UserRole.student,
-    institutionSlug: 'jeasr-demo',
+    institutionSlug: '',
     emailVerified: false,
     googleId: null,
     isGoogleLinked: false,
@@ -78,6 +91,11 @@ class AuthState {
     bool? isAuthenticated,
     bool? mustChangePassword,
     bool? otpPending,
+    bool? registrationOtpPending,
+    RegistrationOtpKind? registrationOtpKind,
+    String? pendingRegistrationEmail,
+    String? pendingRegistrationSlug,
+    String? registrationReference,
     bool? isLoading,
     String? errorMessage,
     String? token,
@@ -100,6 +118,14 @@ class AuthState {
       isAuthenticated: isAuthenticated ?? this.isAuthenticated,
       mustChangePassword: mustChangePassword ?? this.mustChangePassword,
       otpPending: otpPending ?? this.otpPending,
+      registrationOtpPending:
+          registrationOtpPending ?? this.registrationOtpPending,
+      registrationOtpKind: registrationOtpKind ?? this.registrationOtpKind,
+      pendingRegistrationEmail:
+          pendingRegistrationEmail ?? this.pendingRegistrationEmail,
+      pendingRegistrationSlug:
+          pendingRegistrationSlug ?? this.pendingRegistrationSlug,
+      registrationReference: registrationReference ?? this.registrationReference,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: errorMessage,
       token: token ?? this.token,
@@ -147,11 +173,32 @@ class AuthNotifier extends StateNotifier<AuthState> {
           email: session['userEmail'],
           userName: session['userEmail']?.split('@').first,
           role: UserRoleExtension.fromString(session['userRole'] ?? 'STUDENT'),
-          institutionSlug: session['institutionSlug'] ?? 'jeasr-demo',
+          institutionSlug: session['institutionSlug'] ?? '',
         );
         if (session['otpPending'] != 'true') refreshProfile();
       } else {
-        state = state.copyWith(isInitialized: true);
+        // TASK-1D-R7: restore pending student registration after app restart.
+        // Only non-secret reference/email/institution; OTP is never stored.
+        final pending = await _secureStorage.getPendingRegistration();
+        if (pending != null &&
+            (pending['registrationReference']?.isNotEmpty ?? false)) {
+          state = AuthState(
+            isInitialized: true,
+            isAuthenticated: false,
+            isLoading: false,
+            registrationOtpPending: true,
+            registrationOtpKind: RegistrationOtpKind.email,
+            pendingRegistrationEmail: pending['email'],
+            pendingRegistrationSlug: pending['institutionSlug'],
+            registrationReference: pending['registrationReference'],
+            email: pending['email'],
+            role: UserRole.student,
+            institutionSlug: pending['institutionSlug'] ?? '',
+            emailVerified: false,
+          );
+        } else {
+          state = state.copyWith(isInitialized: true);
+        }
       }
     } catch (_) {
       state = state.copyWith(isInitialized: true);
@@ -166,7 +213,28 @@ class AuthNotifier extends StateNotifier<AuthState> {
         requiresAuth: true,
       );
       if (profile != null) {
+        // Role is authoritative on the server. A cached client role must never
+        // survive a profile refresh, otherwise a role change or revocation is
+        // silently ignored until logout.
+        final refreshedRole = profile['role']?.toString();
+        if (refreshedRole != null &&
+            UserRoleExtension.fromString(refreshedRole) != state.role &&
+            state.token != null) {
+          await _secureStorage.saveAuthSession(
+            token: state.token!,
+            institutionSlug:
+                profile['institutionSlug']?.toString() ??
+                state.institutionSlug,
+            userRole: refreshedRole,
+            userEmail: state.email ?? '',
+            mustChangePassword: state.mustChangePassword,
+            otpPending: state.otpPending,
+          );
+        }
         state = state.copyWith(
+          role: refreshedRole != null
+              ? UserRoleExtension.fromString(refreshedRole)
+              : state.role,
           userName: profile['name']?.toString() ?? state.userName,
           email: profile['email']?.toString() ?? state.email,
           accountCode: profile['accountCode']?.toString() ?? state.accountCode,
@@ -204,7 +272,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = state.copyWith(isLoading: false);
       return false;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -437,13 +505,13 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       await _apiClient.post(
         '/auth/email/send-otp',
-        requiresAuth: false,
-        body: {'email': state.email, 'institutionSlug': state.institutionSlug},
+        requiresAuth: true,
+        body: {'email': state.email},
       );
       state = state.copyWith(isLoading: false);
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -452,14 +520,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
     if (state.email == null) return false;
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
+      // The backend derives the account from the JWT; sending email/slug here
+      // would be rejected by the whitelist validation pipe.
       final res = await _apiClient.post(
         '/auth/email/verify-otp',
-        requiresAuth: false,
-        body: {
-          'email': state.email,
-          'institutionSlug': state.institutionSlug,
-          'otp': otp,
-        },
+        requiresAuth: true,
+        body: {'otp': otp},
       );
       if (res['emailVerified'] == true) {
         state = state.copyWith(isLoading: false, emailVerified: true);
@@ -468,7 +534,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = state.copyWith(isLoading: false);
       return false;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -489,7 +555,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = state.copyWith(isLoading: false);
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -512,7 +578,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       await refreshProfile();
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -584,7 +650,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -610,7 +676,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = state.copyWith(isLoading: false);
       return false;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -626,7 +692,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       );
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -651,7 +717,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = state.copyWith(isLoading: false);
       return false;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -663,7 +729,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = state.copyWith(isLoading: false, avatarUrl: null);
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(isLoading: false, errorMessage: sanitizeApiError(e));
       return false;
     }
   }
@@ -695,32 +761,72 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final accessToken = res['accessToken'];
       final user = res['user'];
 
-      if (accessToken != null && user != null) {
-        await _secureStorage.saveAuthSession(
-          token: accessToken.toString(),
-          institutionSlug:
-              user['institutionSlug']?.toString() ?? institutionSlug,
-          userRole: 'ADMIN',
-          userEmail: user['email']?.toString() ?? adminEmail,
-        );
-
+      // Institution registration always requires the email OTP before a
+      // privileged admin session may be created.
+      if (res['requiresEmailVerification'] == true || accessToken == null) {
+        final pendingEmail = res['email']?.toString() ??
+            user?['email']?.toString() ??
+            adminEmail;
+        final pendingSlug =
+            user?['institutionSlug']?.toString() ?? institutionSlug;
         state = AuthState(
           isInitialized: true,
-          isAuthenticated: true,
+          isAuthenticated: false,
           isLoading: false,
-          token: accessToken.toString(),
-          email: user['email']?.toString() ?? adminEmail,
-          userName: user['name']?.toString() ?? adminName,
+          registrationOtpPending: true,
+          registrationOtpKind: RegistrationOtpKind.institution,
+          pendingRegistrationEmail: pendingEmail,
+          pendingRegistrationSlug: pendingSlug,
+          email: pendingEmail,
+          institutionSlug: pendingSlug,
           role: UserRole.admin,
-          institutionSlug:
-              user['institutionSlug']?.toString() ?? institutionSlug,
-          emailVerified: false,
         );
+        return true;
       }
 
+      if (user == null) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'استجابة غير صحيحة من الخادم',
+        );
+        return false;
+      }
+
+      final resolvedSlug =
+          user['institutionSlug']?.toString() ?? institutionSlug;
+      final resolvedRoleStr = user['role']?.toString() ?? 'ADMIN';
+      if (UserRoleExtension.fromString(resolvedRoleStr) != UserRole.admin) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'نوع الحساب لا يطابق تطبيق الدخول المحدد.',
+        );
+        return false;
+      }
+
+      await _secureStorage.saveAuthSession(
+        token: accessToken.toString(),
+        institutionSlug: resolvedSlug,
+        userRole: resolvedRoleStr,
+        userEmail: user['email']?.toString() ?? adminEmail,
+      );
+
+      state = AuthState(
+        isInitialized: true,
+        isAuthenticated: true,
+        isLoading: false,
+        token: accessToken.toString(),
+        email: user['email']?.toString() ?? adminEmail,
+        userName: user['name']?.toString() ?? adminName,
+        role: UserRole.admin,
+        institutionSlug: resolvedSlug,
+        emailVerified: true,
+      );
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: registrationErrorMessage(e),
+      );
       return false;
     }
   }
@@ -730,6 +836,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     required String name,
     required String email,
     required String password,
+    required String idempotencyKey,
     List<String>? requestedDepartmentIds,
     List<String>? requestedAcademicLevelIds,
     List<String>? requestedCourseIds,
@@ -745,6 +852,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
           'name': name,
           'email': email,
           'password': password,
+          'idempotencyKey': idempotencyKey,
           'requestedDepartmentIds': requestedDepartmentIds ?? [],
           'requestedAcademicLevelIds': requestedAcademicLevelIds ?? [],
           'requestedCourseIds': requestedCourseIds ?? [],
@@ -759,7 +867,50 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: registrationErrorMessage(e),
+      );
+      return false;
+    }
+  }
+
+  Future<bool> reapplyFaculty({
+    required String institutionSlug,
+    required String accountCode,
+    required String password,
+    required String idempotencyKey,
+    List<String>? requestedDepartmentIds,
+    List<String>? requestedAcademicLevelIds,
+    List<String>? requestedCourseIds,
+  }) async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+
+    try {
+      final res = await _apiClient.post(
+        '/auth/register/faculty/reapply',
+        requiresAuth: false,
+        body: {
+          'institutionSlug': institutionSlug,
+          'accountCode': accountCode,
+          'password': password,
+          'idempotencyKey': idempotencyKey,
+          'requestedDepartmentIds': requestedDepartmentIds ?? [],
+          'requestedAcademicLevelIds': requestedAcademicLevelIds ?? [],
+          'requestedCourseIds': requestedCourseIds ?? [],
+        },
+      );
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: null,
+        accountCode: res['accountCode']?.toString(),
+      );
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: registrationErrorMessage(e),
+      );
       return false;
     }
   }
@@ -790,34 +941,249 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
       final accessToken = res['accessToken'];
       final user = res['user'];
+      final requiresEmailVerification =
+          res['requiresEmailVerification'] == true ||
+          accessToken == null ||
+          user?['emailVerified'] == false;
 
-      if (accessToken != null && user != null) {
-        await _secureStorage.saveAuthSession(
-          token: accessToken.toString(),
-          institutionSlug:
-              user['institutionSlug']?.toString() ?? institutionSlug,
-          userRole: 'STUDENT',
-          userEmail: user['email']?.toString() ?? email,
-        );
-
+      // SEC-066: a new student account is not an authenticated session until
+      // the email verification OTP has been submitted.
+      if (requiresEmailVerification) {
+        final pendingEmail = user?['email']?.toString() ?? email;
+        final pendingSlug =
+            user?['institutionSlug']?.toString() ?? institutionSlug;
         state = AuthState(
           isInitialized: true,
-          isAuthenticated: true,
+          isAuthenticated: false,
           isLoading: false,
-          token: accessToken.toString(),
-          email: user['email']?.toString() ?? email,
-          accountCode: user['accountCode']?.toString(),
-          userName: user['name']?.toString() ?? name,
-          role: UserRole.student,
-          institutionSlug:
-              user['institutionSlug']?.toString() ?? institutionSlug,
+          registrationOtpPending: true,
+          registrationOtpKind: RegistrationOtpKind.email,
+          pendingRegistrationEmail: pendingEmail,
+          pendingRegistrationSlug: pendingSlug,
+          registrationReference:
+              (res['registrationReference'] ?? user?['id'])?.toString(),
+          email: pendingEmail,
+          institutionSlug: pendingSlug,
+          accountCode: user?['accountCode']?.toString(),
+          userName: user?['name']?.toString() ?? name,
+          role: UserRoleExtension.fromString(
+            user?['role']?.toString() ?? 'STUDENT',
+          ),
           emailVerified: false,
         );
+        if (state.registrationReference != null &&
+            state.registrationReference!.isNotEmpty) {
+          await _secureStorage.savePendingRegistration(
+            registrationReference: state.registrationReference!,
+            email: pendingEmail,
+            institutionSlug: pendingSlug,
+          );
+        }
+        return true;
       }
 
+      if (accessToken == null || user == null) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'استجابة غير صحيحة من الخادم',
+        );
+        return false;
+      }
+
+      final resolvedSlug =
+          user['institutionSlug']?.toString() ?? institutionSlug;
+      final resolvedRoleStr = user['role']?.toString() ?? 'STUDENT';
+      if (UserRoleExtension.fromString(resolvedRoleStr) != UserRole.student) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'نوع الحساب لا يطابق تطبيق الدخول المحدد.',
+        );
+        return false;
+      }
+
+      await _secureStorage.saveAuthSession(
+        token: accessToken.toString(),
+        institutionSlug: resolvedSlug,
+        userRole: resolvedRoleStr,
+        userEmail: user['email']?.toString() ?? email,
+      );
+
+      state = AuthState(
+        isInitialized: true,
+        isAuthenticated: true,
+        isLoading: false,
+        token: accessToken.toString(),
+        email: user['email']?.toString() ?? email,
+        accountCode: user['accountCode']?.toString(),
+        userName: user['name']?.toString() ?? name,
+        role: UserRole.student,
+        institutionSlug: resolvedSlug,
+        emailVerified: user['emailVerified'] == true,
+      );
       return true;
     } catch (e) {
-      state = state.copyWith(isLoading: false, errorMessage: e.toString());
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: registrationErrorMessage(e),
+      );
+      return false;
+    }
+  }
+
+  Future<bool> verifyInstitutionRegistrationOtp(String code) async {
+    final pendingEmail = state.pendingRegistrationEmail ?? state.email;
+    if (pendingEmail == null || code.trim().isEmpty) {
+      state = state.copyWith(
+        errorMessage: 'أدخل رمز التفعيل المرسل إلى بريد مسؤول المؤسسة.',
+      );
+      return false;
+    }
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final res = await _apiClient.post(
+        '/auth/register/institution/verify-otp',
+        requiresAuth: false,
+        body: {'email': pendingEmail, 'code': code.trim()},
+      );
+      final token = res['accessToken'];
+      final user = res['user'];
+      if (token == null || user == null) {
+        throw ApiException('استجابة غير صحيحة من الخادم');
+      }
+      final role = UserRoleExtension.fromString(
+        user['role']?.toString() ?? 'ADMIN',
+      );
+      if (role != UserRole.admin) {
+        throw ApiException('نوع الحساب لا يطابق تطبيق الدخول المحدد.');
+      }
+      final slug = user['institutionSlug']?.toString() ??
+          state.pendingRegistrationSlug ??
+          state.institutionSlug;
+      await _secureStorage.saveAuthSession(
+        token: token.toString(),
+        institutionSlug: slug,
+        userRole: role.nameCode,
+        userEmail: user['email']?.toString() ?? pendingEmail,
+        mustChangePassword: res['mustChangePassword'] == true,
+      );
+      state = AuthState(
+        isInitialized: true,
+        isAuthenticated: true,
+        mustChangePassword: res['mustChangePassword'] == true,
+        isLoading: false,
+        token: token.toString(),
+        email: user['email']?.toString() ?? pendingEmail,
+        userName: user['name']?.toString(),
+        role: role,
+        institutionSlug: slug,
+        emailVerified: true,
+      );
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: registrationErrorMessage(e),
+      );
+      return false;
+    }
+  }
+
+  /// SEC-066: student registration is not complete until the public
+  /// registration OTP has been verified. Only that endpoint issues the full
+  /// session after `emailVerified` becomes true.
+  Future<bool> verifyStudentRegistrationOtp(String code) async {
+    final pendingEmail = state.pendingRegistrationEmail ?? state.email;
+    final normalizedCode = code.trim();
+    if (pendingEmail == null || normalizedCode.isEmpty) {
+      state = state.copyWith(
+        errorMessage: 'أدخل رمز التحقق المرسل إلى بريدك الإلكتروني.',
+      );
+      return false;
+    }
+    if (!RegExp(r'^\d{6}$').hasMatch(normalizedCode)) {
+      state = state.copyWith(errorMessage: 'رمز التحقق يجب أن يتكون من 6 أرقام.');
+      return false;
+    }
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final res = await _apiClient.post(
+        '/auth/register/student/verify-otp',
+        requiresAuth: false,
+        body: {
+          'email': pendingEmail,
+          'code': normalizedCode,
+          if (state.registrationReference != null)
+            'registrationReference': state.registrationReference,
+          // institutionSlug optional; registrationReference binds account
+        },
+      );
+      final token = res['accessToken'];
+      final user = res['user'];
+      if (token == null || user == null) {
+        throw ApiException('استجابة غير صحيحة من خدمة التحقق.');
+      }
+      final role = UserRoleExtension.fromString(
+        user['role']?.toString() ?? 'STUDENT',
+      );
+      if (role != UserRole.student) {
+        throw ApiException('نوع الحساب لا يطابق تطبيق الدخول المحدد.');
+      }
+      final slug = user['institutionSlug']?.toString() ??
+          state.pendingRegistrationSlug ??
+          state.institutionSlug;
+      await _secureStorage.saveAuthSession(
+        token: token.toString(),
+        institutionSlug: slug,
+        userRole: role.nameCode,
+        userEmail: user['email']?.toString() ?? pendingEmail,
+        mustChangePassword: res['mustChangePassword'] == true,
+      );
+      state = AuthState(
+        isInitialized: true,
+        isAuthenticated: true,
+        mustChangePassword: res['mustChangePassword'] == true,
+        isLoading: false,
+        token: token.toString(),
+        email: user['email']?.toString() ?? pendingEmail,
+        accountCode: user['accountCode']?.toString() ?? state.accountCode,
+        userName: user['name']?.toString() ?? state.userName,
+        role: role,
+        institutionSlug: slug,
+        emailVerified: user['emailVerified'] == true,
+      );
+      await _secureStorage.clearPendingRegistration(); // after verified success
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: registrationErrorMessage(e),
+      );
+      return false;
+    }
+  }
+
+  Future<bool> resendStudentRegistrationOtp() async {
+    final pendingEmail = state.pendingRegistrationEmail ?? state.email;
+    if (pendingEmail == null) return false;
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      await _apiClient.post(
+        '/auth/register/student/resend-otp',
+        requiresAuth: false,
+        body: {
+          'email': pendingEmail,
+          if (state.registrationReference != null)
+            'registrationReference': state.registrationReference,
+          // institutionSlug optional; registrationReference binds account
+        },
+      );
+      state = state.copyWith(isLoading: false);
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: registrationErrorMessage(e),
+      );
       return false;
     }
   }
@@ -832,7 +1198,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       accountCode: null,
       userName: null,
       role: UserRole.student,
-      institutionSlug: 'jeasr-demo',
+      institutionSlug: '',
       emailVerified: false,
       googleId: null,
       isGoogleLinked: false,
@@ -851,6 +1217,7 @@ class AuthListenable extends ChangeNotifier {
     ref.listen<AuthState>(authProvider, (previous, next) {
       if (previous?.isAuthenticated != next.isAuthenticated ||
           previous?.otpPending != next.otpPending ||
+          previous?.registrationOtpPending != next.registrationOtpPending ||
           previous?.mustChangePassword != next.mustChangePassword ||
           previous?.isInitialized != next.isInitialized ||
           previous?.role != next.role ||

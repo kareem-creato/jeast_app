@@ -9,7 +9,10 @@ import '../../auth/providers/auth_provider.dart';
 class ScheduledSlot {
   final String id;
   final String day;
+  final String dayOfWeek;
   final String timeSlot;
+  final String startTime;
+  final String endTime;
   final String courseId;
   final String courseName;
   final String facultyId;
@@ -21,7 +24,10 @@ class ScheduledSlot {
   ScheduledSlot({
     required this.id,
     required this.day,
+    required this.dayOfWeek,
     required this.timeSlot,
+    required this.startTime,
+    required this.endTime,
     required this.courseId,
     required this.courseName,
     required this.facultyId,
@@ -30,6 +36,39 @@ class ScheduledSlot {
     this.hasConflict = false,
     this.conflictReason,
   });
+}
+
+const _dayIndex = <String, int>{
+  'SUNDAY': 0,
+  'MONDAY': 1,
+  'TUESDAY': 2,
+  'WEDNESDAY': 3,
+  'THURSDAY': 4,
+  'FRIDAY': 5,
+  'SATURDAY': 6,
+};
+
+const _dayLabel = <String, String>{
+  'SUNDAY': 'الأحد',
+  'MONDAY': 'الإثنين',
+  'TUESDAY': 'الثلاثاء',
+  'WEDNESDAY': 'الأربعاء',
+  'THURSDAY': 'الخميس',
+  'FRIDAY': 'الجمعة',
+  'SATURDAY': 'السبت',
+};
+
+/// Pure helper (REPAIR-001): ensure every batch item carries the selected
+/// tenant `academicYearId`. Omitted only when `academicYearId` is null.
+/// Backend re-validates tenant ownership; client value is not trusted.
+List<Map<String, dynamic>> applyAcademicYearId(
+  List<Map<String, dynamic>> lectures,
+  String? academicYearId,
+) {
+  if (academicYearId == null) return lectures;
+  return lectures
+      .map((e) => <String, dynamic>{...e, 'academicYearId': academicYearId})
+      .toList();
 }
 
 class AdminCentralSchedulingScreen extends ConsumerStatefulWidget {
@@ -48,7 +87,10 @@ class _AdminCentralSchedulingScreenState
   bool _isSaving = false;
   String? _errorMessage;
 
-  String _selectedAcademicYear = '2026/2027 - الفصل الدراسي الأول';
+  /// Real `AcademicYear.id` for the selected year (NOT a display label).
+  /// `null` until `/academic-years` loads and a year is selected.
+  String? _selectedAcademicYearId;
+  String? _selectedAcademicYearName;
   String? _selectedDepartmentId;
   String? _selectedDepartmentName;
   String? _selectedLevelId;
@@ -65,11 +107,8 @@ class _AdminCentralSchedulingScreenState
   List<ScheduledSlot> _generatedSchedule = [];
   List<String> _conflictsList = [];
 
-  final List<String> _academicYears = [
-    '2026/2027 - الفصل الدراسي الأول',
-    '2026/2027 - الفصل الدراسي الثاني',
-    '2026/2027 - الفصل الصيفي',
-  ];
+  /// Real tenant-scoped academic years from `GET /academic-years`.
+  List<Map<String, dynamic>> _academicYears = [];
 
   @override
   void initState() {
@@ -89,16 +128,33 @@ class _AdminCentralSchedulingScreenState
       final levels = await client.get('/academic-levels');
       final courses = await client.get('/institution-admin/courses');
       final faculty = await client.get('/institution-admin/faculty');
+      // Real tenant-scoped academic years; selected ID (not label) is persisted.
+      final years = await client.get('/academic-years');
+
+      final yearList = (years is List ? years : <dynamic>[])
+          .whereType<Map>()
+          .map((y) => y.map((k, v) => MapEntry(k.toString(), v)))
+          .toList();
 
       setState(() {
         _departments = depts is List ? depts : [];
         _academicLevels = levels is List ? levels : [];
         _courses = courses is List ? courses : [];
         _facultyMembers = faculty is List ? faculty : [];
+        _academicYears = yearList;
+        // Default to the current year if one is flagged; else first; else null.
+        if (_selectedAcademicYearId == null && yearList.isNotEmpty) {
+          final current = yearList.firstWhere(
+            (y) => y['isCurrent'] == true,
+            orElse: () => yearList.first,
+          );
+          _selectedAcademicYearId = current['id']?.toString();
+          _selectedAcademicYearName = current['name']?.toString();
+        }
       });
     } catch (e) {
       setState(() {
-        _errorMessage = e.toString();
+        _errorMessage = sanitizeApiError(e);
       });
     } finally {
       if (mounted) setState(() => _isLoadingData = false);
@@ -150,15 +206,15 @@ class _AdminCentralSchedulingScreenState
           .toList();
 
       for (final slot in rawSchedule) {
+        final dayOfWeek = (slot['dayOfWeek'] ?? 'SUNDAY').toString();
         schedule.add(
           ScheduledSlot(
             id: slot['id'] ?? 'gen_1',
-            day: slot['dayOfWeek'] == 'SUNDAY'
-                ? 'الأحد'
-                : slot['dayOfWeek'] == 'MONDAY'
-                ? 'الإثنين'
-                : 'الثلاثاء',
+            day: _dayLabel[dayOfWeek] ?? dayOfWeek,
+            dayOfWeek: dayOfWeek,
             timeSlot: '${slot['startTime']} - ${slot['endTime']}',
+            startTime: (slot['startTime'] ?? '08:00').toString(),
+            endTime: (slot['endTime'] ?? '10:00').toString(),
             courseId: slot['courseId'],
             courseName: slot['courseName'],
             facultyId: slot['facultyId'],
@@ -174,10 +230,43 @@ class _AdminCentralSchedulingScreenState
         _conflictsList = rawConflicts;
       });
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+      messenger.showSnackBar(SnackBar(content: Text(sanitizeApiError(e))));
     } finally {
       if (mounted) setState(() => _isGenerating = false);
     }
+  }
+
+  /// The upcoming Sunday that anchors the generated academic week.
+  DateTime _scheduleWeekStart() {
+    final now = DateTime.now();
+    final daysUntilSunday = (DateTime.sunday - now.weekday + 7) % 7;
+    final offset = daysUntilSunday == 0 ? 7 : daysUntilSunday;
+    return DateTime(now.year, now.month, now.day + offset);
+  }
+
+  DateTime _dateForSlot(ScheduledSlot slot) {
+    final base = _scheduleWeekStart();
+    final dayOffset = _dayIndex[slot.dayOfWeek] ?? 0;
+    final day = base.add(Duration(days: dayOffset));
+    final startParts = slot.startTime.split(':');
+    final hour = int.tryParse(startParts.first) ?? 8;
+    final minute = startParts.length > 1
+        ? int.tryParse(startParts[1]) ?? 0
+        : 0;
+    return DateTime(day.year, day.month, day.day, hour, minute);
+  }
+
+  DateTime _endForSlot(ScheduledSlot slot, DateTime start) {
+    final endParts = slot.endTime.split(':');
+    final hour = int.tryParse(endParts.first) ?? 10;
+    final minute = endParts.length > 1
+        ? int.tryParse(endParts[1]) ?? 0
+        : 0;
+    var end = DateTime(start.year, start.month, start.day, hour, minute);
+    if (!end.isAfter(start)) {
+      end = end.add(const Duration(days: 1));
+    }
+    return end;
   }
 
   Future<void> _saveGeneratedScheduleToBackend() async {
@@ -187,10 +276,12 @@ class _AdminCentralSchedulingScreenState
     final client = ref.read(apiClientProvider);
 
     try {
-      final now = DateTime.now();
-      final lecturesToBatch = _generatedSchedule.map((slot) {
-        final start = DateTime(now.year, now.month, now.day + 1, 8, 0);
-        final end = start.add(const Duration(hours: 2));
+      // Persist the exact weekday and time that the grid displayed. The
+      // previous implementation saved every slot at the same fabricated
+      // tomorrow-08:00 time, so the saved schedule did not match the preview.
+      var lecturesToBatch = _generatedSchedule.map((slot) {
+        final start = _dateForSlot(slot);
+        final end = _endForSlot(slot, start);
 
         return {
           'title': 'محاضرة ${slot.courseName}',
@@ -205,14 +296,16 @@ class _AdminCentralSchedulingScreenState
           'academicLevelId': _selectedLevelId,
         };
       }).toList();
+      // REPAIR-001: pass real `AcademicYear.id`; backend re-validates tenant.
+      final batch = applyAcademicYearId(lecturesToBatch, _selectedAcademicYearId);
 
-      await client.post('/lectures/batch', body: {'lectures': lecturesToBatch});
+      await client.post('/lectures/batch', body: {'lectures': batch});
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '🎉 تم حفظ ${_generatedSchedule.length} محاضرة دراسية في داتا بيز PostgreSQL بنجاح!',
+              'تم حفظ ${_generatedSchedule.length} محاضرة في الجدول الدراسي بنجاح.',
             ),
             backgroundColor: Colors.green,
           ),
@@ -222,7 +315,7 @@ class _AdminCentralSchedulingScreenState
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('فشل حفظ الجدول: $e'),
+            content: Text(sanitizeApiError(e)),
             backgroundColor: Colors.red,
           ),
         );
@@ -457,25 +550,39 @@ class _AdminCentralSchedulingScreenState
                   steps: [
                     Step(
                       title: const Text('الخطوة 1: السنة الدراسية والفصل'),
-                      subtitle: Text(_selectedAcademicYear),
+                      subtitle: Text(_selectedAcademicYearName ??
+                          (_academicYears.isEmpty ? 'لم يتم العثور على سنوات دراسية' : '')),
                       isActive: _currentStep >= 0,
                       state: _currentStep > 0
                           ? StepState.complete
                           : StepState.editing,
                       content: DropdownButtonFormField<String>(
-                        initialValue: _selectedAcademicYear,
+                        initialValue: _selectedAcademicYearId,
                         decoration: const InputDecoration(
                           labelText: 'اختر السنة الدراسية والترم',
                         ),
                         items: _academicYears
                             .map(
-                              (yr) =>
-                                  DropdownMenuItem(value: yr, child: Text(yr)),
+                              (yr) => DropdownMenuItem<String>(
+                                value: yr['id']?.toString(),
+                                child: Text(yr['name']?.toString() ?? ''),
+                              ),
                             )
                             .toList(),
                         onChanged: (val) {
                           if (val != null) {
-                            setState(() => _selectedAcademicYear = val);
+                            Map<String, dynamic>? match;
+                            for (final y in _academicYears) {
+                              if (y['id']?.toString() == val) {
+                                match = y;
+                                break;
+                              }
+                            }
+                            setState(() {
+                              _selectedAcademicYearId = val;
+                              _selectedAcademicYearName =
+                                  match?['name']?.toString();
+                            });
                           }
                         },
                       ),
@@ -675,7 +782,7 @@ class _AdminCentralSchedulingScreenState
                     ),
                     const Spacer(),
                     ElevatedButton.icon(
-                      onPressed: _isSaving
+                      onPressed: _isSaving || _conflictsList.isNotEmpty
                           ? null
                           : _saveGeneratedScheduleToBackend,
                       icon: const Icon(Icons.save_outlined),

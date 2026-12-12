@@ -5,7 +5,10 @@ import {
   ConflictException,
   BadRequestException,
   ForbiddenException,
+  GoneException,
+  Logger,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -23,6 +26,10 @@ import {
   RegisterInstitutionDto,
   RegisterFacultyDto,
   RegisterStudentDto,
+  VerifyInstitutionRegistrationDto,
+  ResendStudentRegistrationOtpDto,
+  VerifyStudentRegistrationDto,
+  ReapplyFacultyDto,
 } from './dto/registration.dto';
 import {
   SendOtpDto,
@@ -32,18 +39,43 @@ import {
   LinkEmailDto,
   VerifyLinkEmailDto,
 } from './dto/auth-expansion.dto';
-import { Role, UserStatus, JoinRequestStatus, Prisma } from '@prisma/client';
-import { ACCOUNT_CODE_REGEX } from './account-code';
+import {
+  FacultyNotificationEvent,
+  Role,
+  UserStatus,
+  JoinRequestStatus,
+  Prisma,
+} from '@prisma/client';
+import {
+  ACCOUNT_CODE_REGEX,
+  createAccountCodeWithRetry,
+} from './account-code';
 import { isStrongPassword } from './password-policy';
 import { getAuthLimits } from './auth-limits';
 import { OtpLoginService } from './otp-login.service';
 import { getBcryptRounds } from '../../core/security/bcrypt-rounds';
+import { hasPendingEmailVerification } from './email-verification-state';
+import { OtpRateLimits } from './otp-rate-limits';
+import {
+  OtpSendLifecycleService,
+  type OtpSendAttemptHandle,
+  type OtpSendOutcome,
+} from './otp-send-lifecycle';
 
 const BCRYPT_ROUNDS = getBcryptRounds();
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   crypto.randomBytes(32).toString('hex'),
   BCRYPT_ROUNDS,
 );
+
+function sameRequestedIds(stored: unknown, requested?: string[]): boolean {
+  const storedIds = Array.isArray(stored) ? [...stored].sort() : [];
+  const requestedIds = [...(requested || [])].sort();
+  return (
+    storedIds.length === requestedIds.length &&
+    storedIds.every((id, index) => id === requestedIds[index])
+  );
+}
 const INVALID_CREDENTIALS = 'بيانات الدخول غير صحيحة';
 
 type LoginContext = { ip?: string; userAgent?: string };
@@ -57,6 +89,8 @@ type LoginAccount = {
   role: Role;
   status: UserStatus;
   emailVerified?: boolean;
+  emailOtpHash?: string | null;
+  emailOtpExpires?: Date | null;
   googleId: string | null;
   avatarUrl: string | null;
   institutionId: string;
@@ -72,19 +106,104 @@ type GoogleIdentity = {
   picture?: string;
 };
 
+/**
+ * Deterministic transaction-scoped advisory-lock key for public registration.
+ *
+ * The two signed 32-bit values are the first eight bytes of SHA-256 over
+ * `institutionId\0role\0scopeKey`. Collisions are theoretically possible
+ * but can only cause conservative serialization of unrelated registrations;
+ * they never widen tenant scope or allow two same-scope registrations through.
+ */
+function registrationLockKey(
+  institutionId: string,
+  role: Role,
+  scopeKey: string,
+): { key1: number; key2: number } {
+  const digest = crypto
+    .createHash('sha256')
+    .update(`${institutionId}\u0000${role}\u0000${scopeKey}`)
+    .digest();
+  return { key1: digest.readInt32BE(0), key2: digest.readInt32BE(4) };
+}
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
     private emailService: EmailService,
     @Optional() private otpLoginService?: OtpLoginService,
+    @Optional() private readonly otpLimits?: OtpRateLimits,
+    @Optional() private readonly otpSend?: OtpSendLifecycleService,
   ) {}
 
-  private createAccountCode(role: Role): string | null {
-    if (role !== Role.STUDENT && role !== Role.FACULTY) return null;
-    const prefix = role === Role.STUDENT ? 'STU' : 'FAC';
-    return `${prefix}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+  private otpRateLimits(): OtpRateLimits {
+    // Tests and legacy callers may construct AuthService without DI; fall back
+    // to the injected Prisma client so account-level limits are never skipped.
+    return this.otpLimits ?? new OtpRateLimits(this.prisma);
+  }
+
+  private sendLifecycle(): OtpSendLifecycleService {
+    return (
+      this.otpSend ??
+      new OtpSendLifecycleService(this.prisma, this.otpRateLimits())
+    );
+  }
+
+  private assertOtpAttempts(
+    purpose: Parameters<OtpRateLimits['assertVerificationAllowed']>[0],
+    subject: string,
+  ) {
+    return this.otpRateLimits().assertVerificationAllowed(purpose, subject);
+  }
+
+  private clearOtpAttempts(
+    purpose: Parameters<OtpRateLimits['clearVerification']>[0],
+    subject: string,
+  ) {
+    return this.otpRateLimits().clearVerification(purpose, subject);
+  }
+
+  /**
+   * Finalizes the owned attempt before any flow reacts to the SMTP outcome.
+   * Definitive pre-send failures may run a conditional state cleanup; ambiguous
+   * outcomes deliberately leave OTP/challenge state intact.
+   */
+  private async finishOwnedOtpSend(
+    handle: OtpSendAttemptHandle,
+    outcome: OtpSendOutcome,
+    unavailableMessage: string,
+    onDefinitiveFailure?: () => Promise<void>,
+  ): Promise<void> {
+    await this.sendLifecycle().finalize(handle, outcome);
+    if (outcome === 'ACCEPTED') return;
+    if (outcome === 'FAILED' && onDefinitiveFailure) {
+      await onDefinitiveFailure();
+    }
+    throw new ServiceUnavailableException(unavailableMessage);
+  }
+
+  /**
+   * Serializes registration work for one identity scope using a PostgreSQL
+   * transaction-level advisory lock. The lock is taken on the transaction
+   * client, so commit/rollback always releases it.
+   */
+  private async withRegistrationLock<T>(
+    tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+    institutionId: string,
+    role: Role,
+    scopeKey: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const { key1, key2 } = registrationLockKey(
+      institutionId,
+      role,
+      scopeKey,
+    );
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(${key1}, ${key2})`;
+    return operation();
   }
 
   private assertSelfRegistrationEnabled(): void {
@@ -201,6 +320,8 @@ export class AuthService {
               mustChangePassword: true,
               tokenVersion: true,
               emailVerified: true,
+              emailOtpHash: true,
+              emailOtpExpires: true,
             },
           },
         },
@@ -211,9 +332,9 @@ export class AuthService {
           codeRecord.account.role === Role.STUDENT) ||
           (codeRecord.accountType === 'faculty' &&
             codeRecord.account.role === Role.FACULTY));
-      if (roleMatches) account = codeRecord!.account as LoginAccount;
+      if (roleMatches) account = codeRecord.account;
     } else if (institution && !locked && input.mode === 'admin_email') {
-      account = (await this.prisma.user.findFirst({
+      account = await this.prisma.user.findFirst({
         where: {
           institutionId: institution.id,
           email: { equals: normalizedIdentifier, mode: 'insensitive' },
@@ -235,8 +356,10 @@ export class AuthService {
           mustChangePassword: true,
           tokenVersion: true,
           emailVerified: true,
+          emailOtpHash: true,
+          emailOtpExpires: true,
         },
-      })) as LoginAccount | null;
+      });
     }
 
     const passwordValid = await this.verifyPassword(
@@ -244,8 +367,14 @@ export class AuthService {
       account?.passwordHash ?? DUMMY_PASSWORD_HASH,
     );
     const active = account?.status === UserStatus.ACTIVE;
+    const pendingVerification = hasPendingEmailVerification(account);
     const accepted = Boolean(
-      institution && !locked && account && passwordValid && active,
+      institution &&
+        !locked &&
+        account &&
+        passwordValid &&
+        active &&
+        !pendingVerification,
     );
     const failureReason = !institution
       ? 'institution_not_found'
@@ -257,7 +386,9 @@ export class AuthService {
             ? 'invalid_password'
             : !active
               ? 'account_inactive_or_pending'
-              : null;
+              : pendingVerification
+                ? 'email_verification_pending'
+                : null;
 
     await this.prisma.loginEvent.update({
       where: { id: reservation.id },
@@ -283,15 +414,36 @@ export class AuthService {
         input.context,
       );
     }
-    const payload = { sub: account.id, email: account.email, role: account.role,
-      institutionId: institution.id, institutionSlug: institution.slug,
-      tokenVersion: account.tokenVersion ?? 0, mustChangePassword: account.mustChangePassword };
-    return { accessToken: this.jwtService.sign(payload), mustChangePassword: account.mustChangePassword,
-      user: { id: account.id, accountCode: account.accountCode, name: account.name, email: account.email,
-        role: account.role, status: account.status, emailVerified: account.emailVerified ?? false,
-        googleId: account.googleId, isGoogleLinked: !!account.googleId, avatarUrl: account.avatarUrl,
-        institutionId: institution.id, institutionSlug: institution.slug, institutionName: institution.name,
-        departmentId: account.departmentId, academicLevelId: account.academicLevelId } };
+    const payload = {
+      sub: account.id,
+      email: account.email,
+      role: account.role,
+      institutionId: institution.id,
+      institutionSlug: institution.slug,
+      tokenVersion: account.tokenVersion ?? 0,
+      mustChangePassword: account.mustChangePassword,
+    };
+    return {
+      accessToken: this.jwtService.sign(payload),
+      mustChangePassword: account.mustChangePassword,
+      user: {
+        id: account.id,
+        accountCode: account.accountCode,
+        name: account.name,
+        email: account.email,
+        role: account.role,
+        status: account.status,
+        emailVerified: account.emailVerified ?? false,
+        googleId: account.googleId,
+        isGoogleLinked: !!account.googleId,
+        avatarUrl: account.avatarUrl,
+        institutionId: institution.id,
+        institutionSlug: institution.slug,
+        institutionName: institution.name,
+        departmentId: account.departmentId,
+        academicLevelId: account.academicLevelId,
+      },
+    };
   }
 
   private async equalizeLoginResponse(startedAt: number): Promise<void> {
@@ -417,7 +569,12 @@ export class AuthService {
   ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, institutionId: true, passwordHash: true, tokenVersion: true },
+      select: {
+        id: true,
+        institutionId: true,
+        passwordHash: true,
+        tokenVersion: true,
+      },
     });
     if (!user) throw new UnauthorizedException(INVALID_CREDENTIALS);
 
@@ -473,16 +630,30 @@ export class AuthService {
         },
       });
       if (changed.count === 1 && this.otpLoginService) {
-        await tx.trustedDevice.updateMany({ where: { accountId: user.id, institutionId: user.institutionId, revokedAt: null }, data: { revokedAt: new Date() } });
+        await tx.trustedDevice.updateMany({
+          where: {
+            accountId: user.id,
+            institutionId: user.institutionId,
+            revokedAt: null,
+          },
+          data: { revokedAt: new Date() },
+        });
       }
       return changed;
     };
-    const result = this.otpLoginService && typeof this.prisma.$transaction === 'function'
-      ? await this.prisma.$transaction(persistPasswordChange, { maxWait: 30000, timeout: 30000 })
-      : await persistPasswordChange(this.prisma as any);
+    const result =
+      this.otpLoginService && typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction(persistPasswordChange, {
+            maxWait: 30000,
+            timeout: 30000,
+          })
+        : await persistPasswordChange(this.prisma as any);
     if (result.count !== 1)
       throw new UnauthorizedException(INVALID_CREDENTIALS);
-    if (this.otpLoginService && typeof this.prisma.$transaction !== 'function') {
+    if (
+      this.otpLoginService &&
+      typeof this.prisma.$transaction !== 'function'
+    ) {
       await this.otpLoginService.revokeAll(user.id);
     }
 
@@ -495,6 +666,22 @@ export class AuthService {
   }
 
   async registerInstitution(dto: RegisterInstitutionDto) {
+    this.assertSelfRegistrationEnabled();
+
+    if (!/^[a-z0-9][a-z0-9-]{2,47}$/.test(dto.institutionSlug)) {
+      throw new BadRequestException(
+        'معرف المؤسسة يجب أن يتكون من 3 إلى 48 حرفاً لاتينياً صغيراً أو رقماً أو شرطة.',
+      );
+    }
+    if (!/^[A-Z0-9][A-Z0-9_-]{2,47}$/.test(dto.institutionCode)) {
+      throw new BadRequestException(
+        'كود المؤسسة يجب أن يتكون من 3 إلى 48 حرفاً كبيراً أو رقماً أو شرطة أو شرطة سفلية.',
+      );
+    }
+    if (!isStrongPassword(dto.adminPassword)) {
+      throw new BadRequestException('كلمة مرور المسؤول لا تستوفي السياسة.');
+    }
+
     const existingSlug = await this.prisma.institution.findUnique({
       where: { slug: dto.institutionSlug },
     });
@@ -520,39 +707,68 @@ export class AuthService {
         role: Role.ADMIN,
       },
     });
+    // BK-02: do NOT reveal whether an ADMIN email exists before email-ownership
+    // proof. Unified generic response; no new institution/admin is created for
+    // an already-registered admin; no duplicate admin; safe recovery happens
+    // via OTP verification/resend on the existing account, not a new record.
     if (existingAdmin) {
-      throw new ConflictException(
-        'البريد الإلكتروني لمسؤول المؤسسة مسجل بالفعل في النظام',
-      );
+      return {
+        success: true,
+        message:
+          'إذا كان البريد صالحاً، سيتم إرسال رمز تحقق إليك. تحقق من بريدك لاستكمال التسجيل.',
+        requiresEmailVerification: true,
+      };
     }
 
     const passwordHash = await bcrypt.hash(dto.adminPassword, BCRYPT_ROUNDS);
+    const otp = String(crypto.randomInt(100000, 999999));
+    const otpHash = await bcrypt.hash(otp, BCRYPT_ROUNDS);
+    const otpExpires = new Date(Date.now() + 10 * 60 * 1000);
 
-    let result: any;
+    let result!: { institution: any; adminUser: any };
     try {
-      result = await this.prisma.$transaction(async (tx) => {
-        const institution = await tx.institution.create({
-          data: {
-            name: dto.institutionName,
-            slug: dto.institutionSlug,
-            code: dto.institutionCode,
-          },
-        });
-
-        const adminUser = await tx.user.create({
-          data: {
-            name: dto.adminName,
-            email: normalizedAdminEmail,
-            passwordHash,
-            role: Role.ADMIN,
-            status: UserStatus.ACTIVE,
-            emailVerified: false,
-            institutionId: institution.id,
-          },
-        });
-
-        return { institution, adminUser };
+      const handle = await this.sendLifecycle().begin({
+        purpose: 'institution-registration',
+        subject: normalizedAdminEmail,
+        recipient: normalizedAdminEmail,
+        reservedBy: 'auth-service',
+        idempotencyKey: crypto.randomUUID(),
+        persist: async (tx) => {
+          const institution = await tx.institution.create({
+            data: {
+              name: dto.institutionName,
+              slug: dto.institutionSlug,
+              code: dto.institutionCode,
+            },
+          });
+          const adminUser = await tx.user.create({
+            data: {
+              name: dto.adminName,
+              email: normalizedAdminEmail,
+              passwordHash,
+              role: Role.ADMIN,
+              status: UserStatus.PENDING_APPROVAL,
+              emailVerified: false,
+              emailOtpHash: otpHash,
+              emailOtpExpires: otpExpires,
+              institutionId: institution.id,
+            },
+          });
+          result = { institution, adminUser };
+        },
       });
+
+      const outcome = await this.emailService.sendOtpEmail(
+        normalizedAdminEmail,
+        otp,
+        dto.adminName,
+        handle,
+      );
+      await this.finishOwnedOtpSend(
+        handle,
+        outcome,
+        'تعذر إرسال رمز تحقق؛ حاول مرة أخرى لاحقًا',
+      );
     } catch (error: any) {
       if (error?.code === 'P2002') {
         const concurrentAdmin = await this.prisma.user.findFirst({
@@ -571,33 +787,153 @@ export class AuthService {
       throw error;
     }
 
-    const payload = {
-      sub: result.adminUser.id,
-      email: result.adminUser.email,
-      role: result.adminUser.role,
-      institutionId: result.institution.id,
-      institutionSlug: result.institution.slug,
-    };
-
-    const accessToken = this.jwtService.sign(payload);
-
     return {
-      message: 'تم تسجيل المؤسسة التعليمية وإنشاء حساب المسؤول بنجاح',
-      accessToken,
+      message:
+        'تم إنشاء طلب المؤسسة. فعّل حساب المسؤول برمز البريد قبل تسجيل الدخول.',
+      requiresEmailVerification: true,
+      email: normalizedAdminEmail,
       user: {
         id: result.adminUser.id,
-        accountCode: result.adminUser.accountCode,
         name: result.adminUser.name,
         email: result.adminUser.email,
         role: result.adminUser.role,
         status: result.adminUser.status,
-        emailVerified: result.adminUser.emailVerified,
-        googleId: result.adminUser.googleId,
-        isGoogleLinked: false,
-        avatarUrl: result.adminUser.avatarUrl,
         institutionId: result.institution.id,
         institutionSlug: result.institution.slug,
         institutionName: result.institution.name,
+      },
+    };
+  }
+
+  async verifyInstitutionRegistration(
+    dto: VerifyInstitutionRegistrationDto,
+    _context: LoginContext = {},
+  ) {
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const admin = await this.prisma.user.findFirst({
+      where: {
+        email: { equals: normalizedEmail, mode: 'insensitive' },
+        role: Role.ADMIN,
+        status: UserStatus.PENDING_APPROVAL,
+      },
+      include: { institution: true },
+    });
+
+    if (
+      !admin ||
+      !admin.emailOtpHash ||
+      !admin.emailOtpExpires ||
+      admin.emailOtpExpires.getTime() <= Date.now()
+    ) {
+      throw new BadRequestException('رمز التفعيل غير صالح أو منتهي الصلاحية.');
+    }
+
+    const failureWindow = new Date(Date.now() - 15 * 60 * 1000);
+    const failedAttempts = await this.prisma.accountAuditLog.count({
+      where: {
+        targetAccountId: admin.id,
+        action: 'INSTITUTION_REGISTRATION_OTP_FAILED',
+        createdAt: { gte: failureWindow },
+      },
+    });
+    if (failedAttempts >= 5) {
+      throw new ForbiddenException(
+        'تجاوزت عدد محاولات التفعيل المسموح بها. اطلب إعادة إرسال الرمز.',
+      );
+    }
+
+    await this.assertOtpAttempts('institution-registration', normalizedEmail);
+
+    const matches = await bcrypt.compare(dto.code, admin.emailOtpHash);
+    if (!matches) {
+      await this.prisma.accountAuditLog.create({
+        data: {
+          institutionId: admin.institutionId,
+          actorId: admin.id,
+          targetAccountId: admin.id,
+          action: 'INSTITUTION_REGISTRATION_OTP_FAILED',
+        },
+      });
+      throw new UnauthorizedException('رمز التفعيل غير صحيح.');
+    }
+
+    // Recheck expiry at commit time. The pre-read timestamp above is not
+    // sufficient because bcrypt comparison and rate limiting are asynchronous.
+    const verificationTime = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.user.updateMany({
+        where: {
+          id: admin.id,
+          institutionId: admin.institutionId,
+          role: Role.ADMIN,
+          status: UserStatus.PENDING_APPROVAL,
+          emailVerified: false,
+          emailOtpHash: admin.emailOtpHash,
+          emailOtpExpires: { gt: verificationTime },
+          tokenVersion: admin.tokenVersion,
+        },
+        data: {
+          status: UserStatus.ACTIVE,
+          emailVerified: true,
+          emailOtpHash: null,
+          emailOtpExpires: null,
+          tokenVersion: { increment: 1 },
+        },
+      });
+      if (consumed.count !== 1) {
+        throw new UnauthorizedException('رمز التفعيل غير صالح أو منتهي الصلاحية.');
+      }
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: admin.id },
+      });
+      await tx.accountAuditLog.create({
+        data: {
+          institutionId: admin.institutionId,
+          actorId: admin.id,
+          targetAccountId: admin.id,
+          action: 'INSTITUTION_REGISTRATION_VERIFIED',
+        },
+      });
+      return user;
+    });
+    // Counter cleanup is abuse control, not authorization. A cleanup failure
+    // must not turn an already committed verification into a false failure or
+    // make the consumed OTP reusable.
+    try {
+      await this.clearOtpAttempts('institution-registration', normalizedEmail);
+    } catch (error) {
+      this.logger.warn(
+        `Institution registration verification counter cleanup failed for account ${admin.id}: ${String(error)}`,
+      );
+    }
+
+    const payload = {
+      sub: updated.id,
+      email: updated.email,
+      role: updated.role,
+      institutionId: admin.institutionId,
+      institutionSlug: admin.institution.slug,
+      tokenVersion: updated.tokenVersion ?? 0,
+      mustChangePassword: updated.mustChangePassword,
+    };
+
+    return {
+      message: 'تم تفعيل المؤسسة وحساب المسؤول بنجاح.',
+      accessToken: this.jwtService.sign(payload),
+      user: {
+        id: updated.id,
+        accountCode: updated.accountCode,
+        name: updated.name,
+        email: updated.email,
+        role: updated.role,
+        status: updated.status,
+        emailVerified: updated.emailVerified,
+        googleId: updated.googleId,
+        isGoogleLinked: !!updated.googleId,
+        avatarUrl: updated.avatarUrl,
+        institutionId: admin.institutionId,
+        institutionSlug: admin.institution.slug,
+        institutionName: admin.institution.name,
       },
     };
   }
@@ -614,21 +950,127 @@ export class AuthService {
       );
     }
 
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    if (!isStrongPassword(dto.password)) {
+      throw new BadRequestException('كلمة المرور لا تستوفي السياسة الأمنية.');
+    }
+
     const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
 
-    let facultyUser;
+    let result: {
+      facultyUser: any;
+      joinRequest: any;
+      replayed: boolean;
+    };
     try {
-      facultyUser = await this.prisma.user.create({
-        data: {
-          name: dto.name,
-          email: dto.email.trim().toLowerCase(),
-          accountCode: this.createAccountCode(Role.FACULTY),
-          passwordHash,
-          role: Role.FACULTY,
-          status: UserStatus.PENDING_APPROVAL,
-          emailVerified: false,
-          institutionId: institution.id,
-        },
+      result = await this.prisma.$transaction(async (tx) => {
+        return this.withRegistrationLock(
+          tx,
+          institution.id,
+          Role.FACULTY,
+          dto.idempotencyKey,
+          async () => {
+            const existingRequest = await tx.facultyJoinRequest.findFirst({
+              where: {
+                institutionId: institution.id,
+                idempotencyKey: dto.idempotencyKey,
+              },
+            });
+            if (existingRequest) {
+              const existingUser = await tx.user.findFirst({
+                where: {
+                  id: existingRequest.facultyId,
+                  institutionId: institution.id,
+                  role: Role.FACULTY,
+                },
+              });
+              if (!existingUser) {
+                throw new ConflictException(
+                  'مفتاح الطلب مرتبط بطلب غير صالح لهذه المؤسسة',
+                );
+              }
+              const samePassword = await bcrypt.compare(
+                dto.password,
+                existingUser.passwordHash,
+              );
+              if (
+                existingUser.name !== dto.name ||
+                existingUser.email?.trim().toLowerCase() !== normalizedEmail ||
+                !samePassword ||
+                !sameRequestedIds(
+                  existingRequest.requestedDepartmentIds,
+                  dto.requestedDepartmentIds,
+                ) ||
+                !sameRequestedIds(
+                  existingRequest.requestedAcademicLevelIds,
+                  dto.requestedAcademicLevelIds,
+                ) ||
+                !sameRequestedIds(
+                  existingRequest.requestedCourseIds,
+                  dto.requestedCourseIds,
+                )
+              ) {
+                throw new ConflictException(
+                  'مفتاح الطلب مستخدم مع بيانات مختلفة',
+                );
+              }
+              return {
+                facultyUser: existingUser,
+                joinRequest: existingRequest,
+                replayed: true,
+              };
+            }
+
+            const created = await tx.user.create({
+              data: {
+                name: dto.name,
+                email: normalizedEmail,
+                accountCode: null,
+                passwordHash,
+                role: Role.FACULTY,
+                status: UserStatus.PENDING_APPROVAL,
+                emailVerified: false,
+                institutionId: institution.id,
+              },
+            });
+            const code = await createAccountCodeWithRetry(tx, {
+              accountType: 'faculty',
+              accountId: created.id,
+              institutionId: institution.id,
+            });
+            await tx.user.update({
+              where: { id: created.id },
+              data: { accountCode: code.code },
+            });
+            const facultyUser = { ...created, accountCode: code.code };
+            const joinRequest = await tx.facultyJoinRequest.create({
+              data: {
+                facultyId: created.id,
+                institutionId: institution.id,
+                status: JoinRequestStatus.PENDING,
+                idempotencyKey: dto.idempotencyKey,
+                requestedDepartmentIds: dto.requestedDepartmentIds || [],
+                requestedAcademicLevelIds:
+                  dto.requestedAcademicLevelIds || [],
+                requestedCourseIds: dto.requestedCourseIds || [],
+              },
+            });
+            await tx.notificationOutbox.create({
+              data: {
+                institutionId: institution.id,
+                targetAccountId: created.id,
+                eventType: FacultyNotificationEvent.SUBMISSION,
+                destination: normalizedEmail,
+                payload: {
+                  facultyName: dto.name,
+                  institutionName: institution.name,
+                },
+                idempotencyKey: `faculty:${joinRequest.id}:SUBMISSION`,
+              },
+            });
+            return { facultyUser, joinRequest, replayed: false };
+          },
+        );
       });
     } catch (error: any) {
       if (
@@ -643,25 +1085,180 @@ export class AuthService {
       throw error;
     }
 
-    const joinRequest = await this.prisma.facultyJoinRequest.create({
-      data: {
-        facultyId: facultyUser.id,
+    return {
+      success: true,
+      message: result.replayed
+        ? 'تم استلام هذا الطلب مسبقاً وهو محفوظ لدى المؤسسة'
+        : 'تم تقديم طلب الانضمام لعضو هيئة التدريس بنجاح، وهو قيد المراجعة والموافقة من قبل إدارة المؤسسة',
+      facultyId: result.facultyUser.id,
+      accountCode: result.facultyUser.accountCode,
+      requestId: result.joinRequest.id,
+      status: result.facultyUser.status,
+      replayed: result.replayed,
+    };
+  }
+
+  async reapplyFaculty(dto: ReapplyFacultyDto) {
+    this.assertSelfRegistrationEnabled();
+    const institution = await this.prisma.institution.findUnique({
+      where: { slug: dto.institutionSlug },
+      select: { id: true, name: true },
+    });
+    if (!institution) {
+      throw new NotFoundException('المؤسسة التعليمية غير موجودة');
+    }
+
+    const normalizedCode = dto.accountCode.trim().toUpperCase();
+    const faculty = await this.prisma.user.findFirst({
+      where: {
+        accountCode: { equals: normalizedCode, mode: 'insensitive' },
         institutionId: institution.id,
-        status: JoinRequestStatus.PENDING,
-        requestedDepartmentIds: dto.requestedDepartmentIds || [],
-        requestedAcademicLevelIds: dto.requestedAcademicLevelIds || [],
-        requestedCourseIds: dto.requestedCourseIds || [],
+        role: Role.FACULTY,
+      },
+      select: {
+        id: true,
+        accountCode: true,
+        email: true,
+        name: true,
+        passwordHash: true,
+        status: true,
+        tokenVersion: true,
+        institutionId: true,
       },
     });
+    const passwordMatches = await bcrypt.compare(
+      dto.password,
+      faculty?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+    if (!faculty || !passwordMatches) {
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
+    }
+
+    const result = await this.prisma.$transaction(async (tx) =>
+      this.withRegistrationLock(
+        tx,
+        institution.id,
+        Role.FACULTY,
+        faculty.id,
+        async () => {
+          const existingRequest = await tx.facultyJoinRequest.findFirst({
+            where: {
+              institutionId: institution.id,
+              idempotencyKey: dto.idempotencyKey,
+            },
+          });
+          if (existingRequest) {
+            if (existingRequest.facultyId !== faculty.id) {
+              throw new ConflictException(
+                'مفتاح الطلب مستخدم لطلب آخر',
+              );
+            }
+            if (
+              !sameRequestedIds(
+                existingRequest.requestedDepartmentIds,
+                dto.requestedDepartmentIds,
+              ) ||
+              !sameRequestedIds(
+                existingRequest.requestedAcademicLevelIds,
+                dto.requestedAcademicLevelIds,
+              ) ||
+              !sameRequestedIds(
+                existingRequest.requestedCourseIds,
+                dto.requestedCourseIds,
+              )
+            ) {
+              throw new ConflictException(
+                'مفتاح الطلب مستخدم مع بيانات مختلفة',
+              );
+            }
+            const currentFaculty = await tx.user.findFirstOrThrow({
+              where: {
+                id: faculty.id,
+                institutionId: institution.id,
+                role: Role.FACULTY,
+              },
+              select: { status: true },
+            });
+            return {
+              request: existingRequest,
+              replayed: true,
+              status: currentFaculty.status,
+            };
+          }
+
+          const latestRequest = await tx.facultyJoinRequest.findFirst({
+            where: { facultyId: faculty.id, institutionId: institution.id },
+            orderBy: { createdAt: 'desc' },
+          });
+          if (
+            faculty.status !== UserStatus.INACTIVE ||
+            latestRequest?.status !== JoinRequestStatus.REJECTED
+          ) {
+            throw new ConflictException(
+              'إعادة التقديم متاحة للحسابات المرفوضة فقط',
+            );
+          }
+
+          const transitioned = await tx.user.updateMany({
+            where: {
+              id: faculty.id,
+              institutionId: institution.id,
+              role: Role.FACULTY,
+              status: UserStatus.INACTIVE,
+              tokenVersion: faculty.tokenVersion,
+            },
+            data: {
+              status: UserStatus.PENDING_APPROVAL,
+              tokenVersion: { increment: 1 },
+            },
+          });
+          if (transitioned.count !== 1) {
+            throw new ConflictException(
+              'تغيرت حالة الحساب؛ حدّث الصفحة ثم أعد المحاولة',
+            );
+          }
+
+          const request = await tx.facultyJoinRequest.create({
+            data: {
+              facultyId: faculty.id,
+              institutionId: institution.id,
+              status: JoinRequestStatus.PENDING,
+              idempotencyKey: dto.idempotencyKey,
+              requestedDepartmentIds: dto.requestedDepartmentIds || [],
+              requestedAcademicLevelIds:
+                dto.requestedAcademicLevelIds || [],
+              requestedCourseIds: dto.requestedCourseIds || [],
+            },
+          });
+          await tx.notificationOutbox.create({
+            data: {
+              institutionId: institution.id,
+              targetAccountId: faculty.id,
+              eventType: FacultyNotificationEvent.REAPPLICATION,
+              destination: faculty.email,
+              payload: {
+                facultyName: faculty.name,
+                institutionName: institution.name,
+              },
+              idempotencyKey: `faculty:${request.id}:REAPPLICATION`,
+            },
+          });
+          return {
+            request,
+            replayed: false,
+            status: UserStatus.PENDING_APPROVAL,
+          };
+        },
+      ),
+    );
 
     return {
       success: true,
-      message:
-        'تم تقديم طلب الانضمام لعضو هيئة التدريس بنجاح، وهو قيد المراجعة والموافقة من قبل إدارة المؤسسة',
-      facultyId: facultyUser.id,
-      accountCode: facultyUser.accountCode,
-      requestId: joinRequest.id,
-      status: facultyUser.status,
+      facultyId: faculty.id,
+      accountCode: faculty.accountCode,
+      requestId: result.request.id,
+      status: result.status,
+      replayed: result.replayed,
     };
   }
 
@@ -675,6 +1272,9 @@ export class AuthService {
       throw new NotFoundException(
         `المؤسسة التعليمية بالرمز (${dto.institutionSlug}) غير موجودة`,
       );
+    }
+    if (!isStrongPassword(dto.password)) {
+      throw new BadRequestException('كلمة المرور لا تستوفي السياسة الأمنية.');
     }
 
     const department = await this.prisma.department.findUnique({
@@ -701,36 +1301,156 @@ export class AuthService {
       );
     }
 
+    const normalizedEmail = dto.email.trim().toLowerCase();
     const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
-
-    const studentUser = await this.prisma.user.create({
-      data: {
-        name: dto.name,
-        email: dto.email.trim().toLowerCase(),
-        passwordHash,
-        role: Role.STUDENT,
-        accountCode: this.createAccountCode(Role.STUDENT),
-        status: UserStatus.ACTIVE,
-        emailVerified: false,
-        institutionId: institution.id,
-        departmentId: department.id,
-        academicLevelId: academicLevel.id,
-      },
-    });
-
-    const payload = {
-      sub: studentUser.id,
-      email: studentUser.email,
-      role: studentUser.role,
-      institutionId: institution.id,
-      institutionSlug: institution.slug,
+    const otp = String(crypto.randomInt(100000, 999999));
+    const otpHash = await bcrypt.hash(otp, BCRYPT_ROUNDS);
+    const otpExpires = new Date(Date.now() + 10 * 60 * 1000);
+    let studentUser!: {
+      id: string;
+      accountCode: string | null;
+      name: string;
+      email: string;
+      role: Role;
+      status: UserStatus;
+      emailVerified: boolean;
+      googleId?: string | null;
+      avatarUrl?: string | null;
+      institutionId: string;
+      departmentId: string | null;
+      academicLevelId: string | null;
     };
+    // TASK-1D-R3: make `student.id` KNOWN before `OtpSendLifecycle.begin`.
+    // Create the account + OTP state atomically first (`withRegistrationLock`
+    // + `@unique` accountCode + P2002; NOT `@unique email`); then create the
+    // OTP send attempt with `subject = student.id`, `recipient = email`
+    // (email is recipient-only, NOT account identity). No external email
+    // inside the DB transaction. Unified `registrationReference = student.id`.
+    // BK-02′ shared personal email NOT reverted; no pre-OTP `409`.
+    let handle!: Awaited<ReturnType<OtpSendLifecycleService['begin']>>;
+    try {
+      studentUser = await this.prisma.$transaction(async (tx) =>
+        this.withRegistrationLock(
+          tx,
+          institution.id,
+          Role.STUDENT,
+          normalizedEmail,
+          async () => {
+            const created = await tx.user.create({
+              data: {
+                name: dto.name,
+                email: normalizedEmail,
+                passwordHash,
+                role: Role.STUDENT,
+                accountCode: null,
+                status: UserStatus.ACTIVE,
+                emailVerified: false,
+                emailOtpHash: otpHash,
+                emailOtpExpires: otpExpires,
+                institutionId: institution.id,
+                departmentId: department.id,
+                academicLevelId: academicLevel.id,
+              },
+            });
+            const code = await createAccountCodeWithRetry(tx, {
+              accountType: 'student',
+              accountId: created.id,
+              institutionId: institution.id,
+            });
+            await tx.user.update({
+              where: { id: created.id },
+              data: { accountCode: code.code },
+            });
+            return { ...created, accountCode: code.code };
+          },
+        ),
+      );
+    } catch (error: any) {
+      if (
+        error?.code === 'P2002' ||
+        (error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002')
+      ) {
+        throw new ConflictException(
+          'تعذر إنشاء الحساب بسبب تعارض داخلي؛ أعد المحاولة',
+        );
+      }
+      throw error;
+    }
 
-    const accessToken = this.jwtService.sign(payload);
+    // `student.id` is now known. Unified subject across register + resend + verify.
+    // Account `@transaction` has committed before OTP reservation. If `begin`
+    // rejects or its reservation `@transaction` rolls back, no external email
+    // is attempted and no OTP is represented as sent. The committed,
+    // unverified account remains; rethrow with exact account-specific reference
+    // so caller can use existing resend recovery, never re-register.
+    try {
+      handle = await this.sendLifecycle().begin({
+        purpose: 'student-registration',
+        subject: studentUser.id,
+        recipient: normalizedEmail,
+        reservedBy: 'auth-service',
+        idempotencyKey: crypto.randomUUID(),
+      });
+    } catch (error: any) {
+      this.logger.warn(
+        `Student registration OTP reservation failed for account ${studentUser.id}; no email attempted.`,
+      );
+      const recoveryError =
+        error instanceof Error
+          ? error
+          : new ServiceUnavailableException(
+              'تعذر تجهيز رمز التحقق؛ استخدم إعادة إرسال الرمز.',
+            );
+      Object.assign(recoveryError, {
+        registrationReference: studentUser.id,
+        otpReservationFailed: true,
+        emailDelivery: 'failed',
+        recovery: 'resend',
+      });
+      throw recoveryError;
+    }
 
+    let emailDelivery: 'sent' | 'failed' | 'rate_limited' = 'sent';
+    try {
+      const outcome = await this.emailService.sendOtpEmail(
+        normalizedEmail,
+        otp,
+        dto.name,
+        handle,
+      );
+      await this.sendLifecycle().finalize(handle, outcome);
+      if (outcome !== 'ACCEPTED') {
+        emailDelivery = 'failed';
+        this.logger.warn(
+          `Student registration OTP send outcome=${outcome} for account ${studentUser.id}.`,
+        );
+      }
+    } catch (error: any) {
+      emailDelivery = 'rate_limited';
+      this.logger.warn(
+        `Student registration OTP send was not authorized for account ${studentUser.id}.`,
+      );
+      if (error instanceof ServiceUnavailableException) {
+        emailDelivery = 'failed';
+      }
+    }
+
+    // No access token until the email OTP is verified.
     return {
-      message: 'تم تسجيل حساب الطالب بنجاح وتسكينه في الهيكل الأكاديمي',
-      accessToken,
+      message:
+        emailDelivery === 'sent'
+          ? 'تم إنشاء حساب الطالب. فعّل البريد الإلكتروني برمز التحقق قبل تسجيل الدخول.'
+          : emailDelivery === 'failed'
+            ? 'تم إنشاء حساب الطالب. تعذر إرسال رسالة التحقق؛ استخدم إعادة إرسال الرمز.'
+            : 'تم إنشاء حساب الطالب. تعذر إرسال رسالة التحقق حالياً؛ أعد المحاولة لاحقاً.',
+      requiresEmailVerification: true,
+      emailDelivery,
+      email: normalizedEmail,
+      // TASK-1D-R1: safe, unguessable registration reference for THIS
+      // independent account. Client uses it in verify + resend; OTP bound to
+      // this account, not just shared personal email. No JWT before verify.
+      registrationReference: studentUser.id,
       user: {
         id: studentUser.id,
         accountCode: studentUser.accountCode,
@@ -752,69 +1472,277 @@ export class AuthService {
     };
   }
 
-  async register(dto: RegisterDto) {
+  async resendStudentRegistrationOtp(dto: ResendStudentRegistrationOtpDto) {
     this.assertSelfRegistrationEnabled();
-    const institution = await this.prisma.institution.findUnique({
-      where: { slug: dto.institutionSlug },
-    });
-
-    if (!institution) {
-      throw new NotFoundException(
-        `المؤسسة التعليمية بالرمز (${dto.institutionSlug}) غير موجودة.`,
-      );
+    const email = dto.email.trim().toLowerCase();
+    const genericResponse = {
+      success: true,
+      message: 'إذا كان الحساب بانتظار التحقق، تم إرسال رمز جديد.',
+    };
+    const institution = dto.institutionSlug
+      ? await this.prisma.institution.findUnique({
+          where: { slug: dto.institutionSlug },
+          select: { id: true },
+        })
+      : null;
+    if (dto.institutionSlug && !institution) return genericResponse;
+    // TASK-1D-R1: prefer safe `registrationReference` for THIS account.
+    let student: { id: string; name: string; emailOtpHash: string | null } | null = null;
+    if (dto.registrationReference) {
+      const ref = await this.prisma.user.findUnique({
+        where: { id: dto.registrationReference },
+        select: { id: true, name: true, emailOtpHash: true, email: true, role: true, emailVerified: true, institutionId: true },
+      });
+      if (
+        ref &&
+        ref.role === Role.STUDENT &&
+        !ref.emailVerified &&
+        ref.email.trim().toLowerCase() === email &&
+        (!institution || ref.institutionId === institution.id)
+      ) {
+        student = { id: ref.id, name: ref.name, emailOtpHash: ref.emailOtpHash };
+      }
+    } else {
+      const matches = await this.prisma.user.findMany({
+        where: {
+          email: { equals: email, mode: 'insensitive' },
+          role: Role.STUDENT,
+          emailVerified: false,
+          ...(institution ? { institutionId: institution.id } : {}),
+        },
+        select: { id: true, name: true, emailOtpHash: true },
+        take: 2,
+      });
+      // Email is not globally unique. Never choose an arbitrary account when a
+      // challenge is addressed only by email.
+      if (matches.length === 1) student = matches[0];
     }
+    if (!student) return genericResponse;
 
-    if (dto.role && dto.role !== Role.STUDENT) {
-      throw new BadRequestException(
-        'لإنشاء حساب عضو هيئة تدريس استخدم مسار تسجيل هيئة التدريس',
-      );
-    }
-
-    const normalizedEmail = dto.email.trim().toLowerCase();
-    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
-    const role = dto.role || Role.STUDENT;
-
-    const user = await this.prisma.user.create({
-      data: {
-        email: normalizedEmail,
-        name: dto.name,
-        passwordHash,
-        role,
-        accountCode: this.createAccountCode(role),
-        status: UserStatus.ACTIVE,
-        emailVerified: false,
-        institutionId: institution.id,
+    const otp = String(crypto.randomInt(100000, 999999));
+    const otpHash = await bcrypt.hash(otp, BCRYPT_ROUNDS);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    const handle = await this.sendLifecycle().begin({
+      purpose: 'student-registration',
+      subject: student.id, // TASK-1D-R2: OTP send identity per account, not shared email
+      recipient: email,
+      reservedBy: 'auth-service',
+      idempotencyKey: crypto.randomUUID(),
+      persist: async (tx) => {
+        // Conditional on the hash observed before authorization. A newer
+        // challenge cannot be overwritten by this attempt.
+        const updated = await tx.user.updateMany({
+          where: {
+            id: student.id,
+            emailVerified: false,
+            emailOtpHash: student.emailOtpHash,
+          },
+          data: { emailOtpHash: otpHash, emailOtpExpires: expiresAt },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException(
+            'تعذر إعادة إرسال الرمز؛ تم تحديث حالة الحساب بالفعل',
+          );
+        }
       },
     });
 
-    const payload = {
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-      institutionId: institution.id,
-      institutionSlug: institution.slug,
-    };
-
-    const accessToken = this.jwtService.sign(payload);
+    const outcome = await this.emailService.sendOtpEmail(
+      email,
+      otp,
+      student.name,
+      handle,
+    );
+    await this.finishOwnedOtpSend(
+      handle,
+      outcome,
+      'تعذر إرسال رمز التحقق؛ حاول مرة أخرى لاحقًا',
+      async () => {
+        await this.prisma.user.updateMany({
+          where: { id: student.id, emailOtpHash: otpHash },
+          data: { emailOtpHash: null, emailOtpExpires: null },
+        });
+      },
+    );
 
     return {
-      accessToken,
+      success: true,
+      message: 'تم إرسال رمز تحقق جديد إلى البريد الإلكتروني',
+    };
+  }
+
+  async verifyStudentRegistration(dto: VerifyStudentRegistrationDto) {
+    this.assertSelfRegistrationEnabled();
+    const email = dto.email.trim().toLowerCase();
+    const institution = dto.institutionSlug
+      ? await this.prisma.institution.findUnique({
+          where: { slug: dto.institutionSlug },
+          select: { id: true },
+        })
+      : null;
+    if (dto.institutionSlug && !institution) {
+      throw new BadRequestException('رمز التحقق غير صالح أو منتهي الصلاحية.');
+    }
+    // TASK-1D-R1: bind verification to a specific independent account.
+    // `registrationReference` (safe ref returned at register) targets THIS
+    // student; never `findFirst` by shared personal email; not random.
+    let student: any;
+    if (dto.registrationReference) {
+      const ref = await this.prisma.user.findUnique({
+        where: { id: dto.registrationReference },
+        include: { institution: true },
+      });
+      if (
+        !ref ||
+        ref.role !== Role.STUDENT ||
+        ref.emailVerified ||
+        ref.email.trim().toLowerCase() !== email ||
+        (institution && ref.institutionId !== institution.id)
+      ) {
+        throw new BadRequestException('رمز التحقق غير صالح أو منتهي الصلاحية.');
+      }
+      student = ref;
+    } else {
+      // Legacy without reference: only proceed if exactly one unambiguous
+      // match; NEVER pick an arbitrary account on shared personal email.
+      const matches = await this.prisma.user.findMany({
+        where: {
+          email: { equals: email, mode: 'insensitive' },
+          role: Role.STUDENT,
+          emailVerified: false,
+          ...(institution ? { institutionId: institution.id } : {}),
+        },
+        include: { institution: true },
+        take: 2,
+      });
+      if (matches.length !== 1) {
+        throw new BadRequestException('رمز التحقق غير صالح أو منتهي الصلاحية.');
+      }
+      student = matches[0];
+    }
+    if (
+      !student.emailOtpHash ||
+      !student.emailOtpExpires ||
+      student.emailOtpExpires.getTime() <= Date.now()
+    ) {
+      throw new BadRequestException('رمز التحقق غير صالح أو منتهي الصلاحية.');
+    }
+
+    const failureWindow = new Date(Date.now() - 15 * 60 * 1000);
+    const failedAttempts = await this.prisma.accountAuditLog.count({
+      where: {
+        institutionId: student.institutionId,
+        targetAccountId: student.id,
+        action: 'STUDENT_REGISTRATION_OTP_FAILED',
+        createdAt: { gte: failureWindow },
+      },
+    });
+    if (failedAttempts >= 5) {
+      throw new ForbiddenException(
+        'تجاوزت عدد محاولات التحقق المسموح بها. اطلب رمزاً جديداً.',
+      );
+    }
+
+    await this.assertOtpAttempts('student-registration', dto.registrationReference ?? email);
+
+    if (!(await bcrypt.compare(dto.code, student.emailOtpHash))) {
+      await this.prisma.accountAuditLog.create({
+        data: {
+          institutionId: student.institutionId,
+          actorId: student.id,
+          targetAccountId: student.id,
+          action: 'STUDENT_REGISTRATION_OTP_FAILED',
+        },
+      });
+      throw new UnauthorizedException('رمز التحقق غير صحيح.');
+    }
+
+    // Recheck expiry at commit time against the exact hash observed by bcrypt.
+    // A resend that replaced that hash invalidates this request atomically.
+    const verificationTime = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.user.updateMany({
+        where: {
+          id: student.id,
+          institutionId: student.institutionId,
+          role: Role.STUDENT,
+          emailVerified: false,
+          emailOtpHash: student.emailOtpHash,
+          emailOtpExpires: { gt: verificationTime },
+          tokenVersion: student.tokenVersion,
+        },
+        data: {
+          emailVerified: true,
+          emailOtpHash: null,
+          emailOtpExpires: null,
+          tokenVersion: { increment: 1 },
+        },
+      });
+      if (consumed.count !== 1) {
+        throw new UnauthorizedException('رمز التحقق غير صالح أو منتهي الصلاحية.');
+      }
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: student.id },
+      });
+      await tx.accountAuditLog.create({
+        data: {
+          institutionId: student.institutionId,
+          actorId: student.id,
+          targetAccountId: student.id,
+          action: 'STUDENT_REGISTRATION_VERIFIED',
+        },
+      });
+      return user;
+    });
+    // Counter cleanup is abuse control, not authorization. A cleanup failure
+    // must not turn an already committed verification into a false failure or
+    // make the consumed OTP reusable.
+    try {
+      await this.clearOtpAttempts('student-registration', dto.registrationReference ?? email);
+    } catch (error) {
+      this.logger.warn(
+        `Student registration verification counter cleanup failed for account ${student.id}: ${String(error)}`,
+      );
+    }
+
+    const payload = {
+      sub: updated.id,
+      email: updated.email,
+      role: updated.role,
+      institutionId: student.institutionId,
+      institutionSlug: student.institution.slug,
+      tokenVersion: updated.tokenVersion ?? 0,
+      mustChangePassword: updated.mustChangePassword,
+    };
+
+    return {
+      message: 'تم توثيق البريد الإلكتروني بنجاح.',
+      accessToken: this.jwtService.sign(payload),
+      emailVerified: true,
       user: {
-        id: user.id,
-        accountCode: user.accountCode,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        status: user.status,
-        emailVerified: user.emailVerified,
-        googleId: user.googleId,
-        isGoogleLinked: false,
-        avatarUrl: user.avatarUrl,
-        institutionId: institution.id,
-        institutionSlug: institution.slug,
-        institutionName: institution.name,
+        id: updated.id,
+        accountCode: updated.accountCode,
+        name: updated.name,
+        email: updated.email,
+        role: updated.role,
+        status: updated.status,
+        emailVerified: updated.emailVerified,
+        institutionId: student.institutionId,
+        institutionSlug: student.institution.slug,
       },
     };
+  }
+
+  /**
+   * The compatibility route is retired: it minted a full session for an
+   * unverified account and created login identifiers outside the canonical
+   * account_codes table. Clients must use the explicit registration flows.
+   */
+  async register(_dto: RegisterDto): Promise<never> {
+    this.assertSelfRegistrationEnabled();
+    throw new GoneException(
+      'استخدم /auth/register/student أو /auth/register/faculty',
+    );
   }
 
   // --- Email Verification (OTP) Methods ---
@@ -825,27 +1753,51 @@ export class AuthService {
       throw new NotFoundException('المستخدم غير مسجل بهذه المؤسسة التعليمية');
     }
 
+    const subject = `${user.institutionId}:${user.id}`;
     const otpNumber = crypto.randomInt(100000, 999999).toString();
     const otpHash = await bcrypt.hash(otpNumber, BCRYPT_ROUNDS);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes expiry
 
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        emailOtpHash: otpHash,
-        emailOtpExpires: expiresAt,
+    const handle = await this.sendLifecycle().begin({
+      purpose: 'email',
+      subject,
+      recipient: user.email,
+      reservedBy: 'auth-service',
+      idempotencyKey: crypto.randomUUID(),
+      persist: async (tx) => {
+        const updated = await tx.user.updateMany({
+          where: {
+            id: user.id,
+            emailOtpHash: user.emailOtpHash,
+            emailOtpExpires: user.emailOtpExpires,
+          },
+          data: { emailOtpHash: otpHash, emailOtpExpires: expiresAt },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException(
+            'تعذر إرسال الرمز؛ تم تحديث حالة التحقق بالفعل',
+          );
+        }
       },
     });
 
-    try {
-      await this.emailService.sendOtpEmail(user.email, otpNumber, user.name);
-    } catch (error) {
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: { emailOtpHash: null, emailOtpExpires: null },
-      });
-      throw error;
-    }
+    const outcome = await this.emailService.sendOtpEmail(
+      user.email,
+      otpNumber,
+      user.name,
+      handle,
+    );
+    await this.finishOwnedOtpSend(
+      handle,
+      outcome,
+      'تعذر إرسال رمز التحقق؛ حاول مرة أخرى لاحقًا',
+      async () => {
+        await this.prisma.user.updateMany({
+          where: { id: user.id, emailOtpHash: otpHash },
+          data: { emailOtpHash: null, emailOtpExpires: null },
+        });
+      },
+    );
 
     return {
       success: true,
@@ -872,6 +1824,9 @@ export class AuthService {
       );
     }
 
+    const subject = `${user.institutionId}:${user.id}`;
+    await this.assertOtpAttempts('email', subject);
+
     const isOtpValid = await bcrypt.compare(dto.otp, user.emailOtpHash);
     if (!isOtpValid) {
       throw new BadRequestException(
@@ -888,6 +1843,7 @@ export class AuthService {
         emailOtpExpires: null,
       },
     });
+    await this.clearOtpAttempts('email', subject);
 
     return {
       success: true,
@@ -919,28 +1875,63 @@ export class AuthService {
     if (collision && collision.id !== user.id)
       throw new ConflictException('هذا البريد مرتبط بحساب آخر');
 
+    const subject = `${user.institutionId}:${user.id}:${email}`;
     const otp = crypto.randomInt(100000, 999999).toString();
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        institutionalEmailPending: email,
-        institutionalEmailOtpHash: await bcrypt.hash(otp, BCRYPT_ROUNDS),
-        institutionalEmailOtpExpires: new Date(Date.now() + 10 * 60 * 1000),
+    const otpHash = await bcrypt.hash(otp, BCRYPT_ROUNDS);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    const handle = await this.sendLifecycle().begin({
+      purpose: 'institutional-email',
+      subject,
+      recipient: email,
+      reservedBy: 'auth-service',
+      idempotencyKey: crypto.randomUUID(),
+      persist: async (tx) => {
+        const updated = await tx.user.updateMany({
+          where: {
+            id: user.id,
+            institutionalEmailPending: user.institutionalEmailPending,
+            institutionalEmailOtpHash: user.institutionalEmailOtpHash,
+            institutionalEmailOtpExpires: user.institutionalEmailOtpExpires,
+          },
+          data: {
+            institutionalEmailPending: email,
+            institutionalEmailOtpHash: otpHash,
+            institutionalEmailOtpExpires: expiresAt,
+          },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException(
+            'تعذر إرسال الرمز؛ تم تحديث حالة البريد الجامعي بالفعل',
+          );
+        }
       },
     });
-    try {
-      await this.emailService.sendOtpEmail(email, otp, user.name);
-    } catch (error) {
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          institutionalEmailPending: null,
-          institutionalEmailOtpHash: null,
-          institutionalEmailOtpExpires: null,
-        },
-      });
-      throw error;
-    }
+
+    const outcome = await this.emailService.sendOtpEmail(
+      email,
+      otp,
+      user.name,
+      handle,
+    );
+    await this.finishOwnedOtpSend(
+      handle,
+      outcome,
+      'تعذر إرسال رمز التحقق؛ حاول مرة أخرى لاحقًا',
+      async () => {
+        await this.prisma.user.updateMany({
+          where: {
+            id: user.id,
+            institutionalEmailPending: email,
+            institutionalEmailOtpHash: otpHash,
+          },
+          data: {
+            institutionalEmailPending: null,
+            institutionalEmailOtpHash: null,
+            institutionalEmailOtpExpires: null,
+          },
+        });
+      },
+    );
     return { success: true, message: 'تم إرسال رمز التحقق إلى البريد الجامعي' };
   }
 
@@ -957,6 +1948,9 @@ export class AuthService {
     }
     if (Date.now() > user.institutionalEmailOtpExpires.getTime())
       throw new BadRequestException('انتهت صلاحية رمز التحقق');
+
+    const subject = `${user.institutionId}:${user.id}:${email}`;
+    await this.assertOtpAttempts('institutional-email', subject);
     if (!(await bcrypt.compare(dto.otp, user.institutionalEmailOtpHash)))
       throw new BadRequestException('رمز التحقق غير صحيح');
     try {
@@ -970,6 +1964,7 @@ export class AuthService {
           institutionalEmailOtpExpires: null,
         },
       });
+      await this.clearOtpAttempts('institutional-email', subject);
     } catch (error: any) {
       if (error?.code === 'P2002')
         throw new ConflictException('هذا البريد مرتبط بحساب آخر');
@@ -997,28 +1992,63 @@ export class AuthService {
     });
     if (existing && existing.id !== user.institutionId)
       throw new ConflictException('هذا البريد مرتبط بمؤسسة أخرى');
+    const subject = `${user.institutionId}:${email}`;
     const otp = crypto.randomInt(100000, 999999).toString();
-    await this.prisma.institution.update({
-      where: { id: user.institutionId },
-      data: {
-        organizationEmailPending: email,
-        organizationEmailOtpHash: await bcrypt.hash(otp, BCRYPT_ROUNDS),
-        organizationEmailOtpExpires: new Date(Date.now() + 10 * 60 * 1000),
+    const otpHash = await bcrypt.hash(otp, BCRYPT_ROUNDS);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    const handle = await this.sendLifecycle().begin({
+      purpose: 'organization-email',
+      subject,
+      recipient: email,
+      reservedBy: 'auth-service',
+      idempotencyKey: crypto.randomUUID(),
+      persist: async (tx) => {
+        const updated = await tx.institution.updateMany({
+          where: {
+            id: user.institutionId,
+            organizationEmailPending: user.institution.organizationEmailPending,
+            organizationEmailOtpHash: user.institution.organizationEmailOtpHash,
+            organizationEmailOtpExpires: user.institution.organizationEmailOtpExpires,
+          },
+          data: {
+            organizationEmailPending: email,
+            organizationEmailOtpHash: otpHash,
+            organizationEmailOtpExpires: expiresAt,
+          },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException(
+            'تعذر إرسال الرمز؛ تم تحديث حالة بريد المؤسسة بالفعل',
+          );
+        }
       },
     });
-    try {
-      await this.emailService.sendOtpEmail(email, otp, user.institution.name);
-    } catch (error) {
-      await this.prisma.institution.update({
-        where: { id: user.institutionId },
-        data: {
-          organizationEmailPending: null,
-          organizationEmailOtpHash: null,
-          organizationEmailOtpExpires: null,
-        },
-      });
-      throw error;
-    }
+
+    const outcome = await this.emailService.sendOtpEmail(
+      email,
+      otp,
+      user.institution.name,
+      handle,
+    );
+    await this.finishOwnedOtpSend(
+      handle,
+      outcome,
+      'تعذر إرسال رمز التحقق؛ حاول مرة أخرى لاحقًا',
+      async () => {
+        await this.prisma.institution.updateMany({
+          where: {
+            id: user.institutionId,
+            organizationEmailPending: email,
+            organizationEmailOtpHash: otpHash,
+          },
+          data: {
+            organizationEmailPending: null,
+            organizationEmailOtpHash: null,
+            organizationEmailOtpExpires: null,
+          },
+        });
+      },
+    );
     return { success: true, message: 'تم إرسال رمز التحقق إلى بريد المؤسسة' };
   }
 
@@ -1031,6 +2061,10 @@ export class AuthService {
     if (user.role !== Role.ADMIN)
       throw new BadRequestException('ربط بريد المؤسسة متاح لمسؤول المؤسسة فقط');
     const institution = user.institution;
+    // Service-boundary tenant isolation; no caller-supplied institution ID.
+    if (user.institutionId !== institution.id) {
+      throw new BadRequestException('تم رفض الوصول خارج المؤسسة');
+    }
     const email = dto.email.trim().toLowerCase();
     if (
       institution.organizationEmailPending !== email ||
@@ -1041,19 +2075,65 @@ export class AuthService {
     }
     if (Date.now() > institution.organizationEmailOtpExpires.getTime())
       throw new BadRequestException('انتهت صلاحية رمز التحقق');
+
+    const subject = `${user.institutionId}:${email}`;
+    await this.assertOtpAttempts('organization-email', subject);
     if (!(await bcrypt.compare(dto.otp, institution.organizationEmailOtpHash)))
       throw new BadRequestException('رمز التحقق غير صحيح');
     try {
-      await this.prisma.institution.update({
-        where: { id: institution.id },
-        data: {
-          organizationEmail: email,
-          organizationEmailVerified: true,
-          organizationEmailPending: null,
-          organizationEmailOtpHash: null,
-          organizationEmailOtpExpires: null,
-        },
+      // `@transaction`: recheck conflict + consume OTP + update institution +
+      // durable audit atomically. `organizationEmail @unique`, `P2002`, stable
+      // `institution.id`; no tenant change; `@Matches(/^\d{6}$/)`, `@IsNotEmpty`.
+      await this.prisma.$transaction(async (tx) => {
+        const conflict = await tx.institution.findFirst({
+          where: {
+            id: { not: institution.id },
+            organizationEmail: { equals: email, mode: 'insensitive' },
+          },
+          select: { id: true },
+        });
+        if (conflict) {
+          throw new ConflictException('هذا البريد مرتبط بمؤسسة أخرى');
+        }
+
+        const previousOrganizationEmail = institution.organizationEmail;
+        const consumed = await tx.institution.updateMany({
+          where: {
+            id: institution.id,
+            organizationEmailPending: email,
+            organizationEmailOtpHash: institution.organizationEmailOtpHash,
+            organizationEmailOtpExpires: { gt: new Date() },
+          },
+          data: {
+            organizationEmail: email,
+            organizationEmailVerified: true,
+            organizationEmailPending: null,
+            organizationEmailOtpHash: null,
+            organizationEmailOtpExpires: null,
+          },
+        });
+        if (consumed.count !== 1) {
+          throw new ConflictException(
+            'تم استخدام الرمز أو تغييرت حالة بريد المؤسسة؛ اطلب رمزاً جديداً',
+          );
+        }
+
+        await tx.institutionAuditLog.create({
+          data: {
+            institutionId: institution.id,
+            actorId: user.id,
+            action: 'ORGANIZATION_EMAIL_CHANGED',
+            previousValue: previousOrganizationEmail,
+            newValue: email,
+            result: 'SUCCESS',
+            metadata: {
+              field: 'organizationEmail',
+              institutionSlug: institution.slug,
+            },
+          },
+        });
       });
+      await this.clearOtpAttempts('organization-email', subject);
     } catch (error: any) {
       if (error?.code === 'P2002')
         throw new ConflictException('هذا البريد مرتبط بمؤسسة أخرى');
@@ -1074,61 +2154,45 @@ export class AuthService {
     name: string;
     picture?: string;
   }> {
+    const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    if (!googleClientId || googleClientId.startsWith('replace-')) {
+      // Never fall back to Google tokeninfo: it does not bind the ID token to
+      // this application's audience and would accept tokens for other clients.
+      throw new UnauthorizedException(
+        'Google login is not configured. GOOGLE_CLIENT_ID is required.',
+      );
+    }
+
     try {
-      const googleClientId = process.env.GOOGLE_CLIENT_ID;
-      if (googleClientId) {
-        const client = new OAuth2Client(googleClientId);
-        const ticket = await client.verifyIdToken({
-          idToken,
-          audience: googleClientId,
-        });
-        const payload = ticket.getPayload();
-        if (
-          !payload ||
-          !payload.sub ||
-          !payload.email ||
-          !payload.email_verified
-        ) {
-          throw new UnauthorizedException(
-            'فشل التحقق من بيانات توكن Google OAuth',
-          );
-        }
-        return {
-          googleId: payload.sub,
-          email: payload.email.toLowerCase(),
-          name: payload.name || payload.email.split('@')[0],
-          picture: payload.picture,
-        };
-      } else {
-        const response = await fetch(
-          `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+      const client = new OAuth2Client(googleClientId);
+      const ticket = await client.verifyIdToken({
+        idToken,
+        audience: googleClientId,
+      });
+      const payload = ticket.getPayload();
+      if (
+        !payload ||
+        !payload.sub ||
+        !payload.email ||
+        !payload.email_verified ||
+        payload.aud !== googleClientId ||
+        (payload.iss !== 'accounts.google.com' &&
+          payload.iss !== 'https://accounts.google.com')
+      ) {
+        throw new UnauthorizedException(
+          'فشل التحقق من بيانات توكن Google OAuth',
         );
-        if (!response.ok) {
-          throw new UnauthorizedException(
-            'توكن Google OAuth غير صالحة أو غير موثوقة من جوجل',
-          );
-        }
-        const payload = await response.json();
-        if (
-          !payload.sub ||
-          !payload.email ||
-          payload.email_verified !== 'true'
-        ) {
-          throw new UnauthorizedException(
-            'توكن Google OAuth لا تحتوي على بيانات مستخدم صالحة',
-          );
-        }
-        return {
-          googleId: payload.sub,
-          email: payload.email.toLowerCase(),
-          name: payload.name || payload.email.split('@')[0],
-          picture: payload.picture,
-        };
       }
+      return {
+        googleId: payload.sub,
+        email: payload.email.toLowerCase(),
+        name: payload.name || payload.email.split('@')[0],
+        picture: payload.picture,
+      };
     } catch (e: any) {
       if (e instanceof UnauthorizedException) throw e;
       throw new UnauthorizedException(
-        `فشل التحقق من كود OAuth من Google: ${e.message || e}`,
+        'فشل التحقق من بيانات توكن Google OAuth',
       );
     }
   }
@@ -1208,15 +2272,19 @@ export class AuthService {
               mustChangePassword: true,
               tokenVersion: true,
               emailVerified: true,
+              emailOtpHash: true,
+              emailOtpExpires: true,
             },
           })
         : [];
     const user = matchingUsers.length === 1 ? matchingUsers[0] : null;
+    const pendingVerification = hasPendingEmailVerification(user);
     const accepted = Boolean(
       !subjectLocked &&
       institution &&
       user &&
       user.status === UserStatus.ACTIVE &&
+      !pendingVerification &&
       user.googleId === googleData.googleId &&
       (!dto.role || dto.role === user.role),
     );
@@ -1231,9 +2299,11 @@ export class AuthService {
             ? 'institution_not_found'
             : !user
               ? 'linked_google_account_not_found_or_ambiguous'
-              : !accepted
-                ? 'account_inactive_or_wrong_type'
-                : null,
+              : pendingVerification
+                ? 'email_verification_pending'
+                : !accepted
+                  ? 'account_inactive_or_wrong_type'
+                  : null,
       },
     });
     await this.equalizeLoginResponse(startedAt);
@@ -1242,7 +2312,7 @@ export class AuthService {
 
     if (this.otpLoginService) {
       return this.otpLoginService.loginResult(
-        user as LoginAccount,
+        user,
         institution,
         dto.deviceId,
         user.role === Role.ADMIN ? 'admin_email' : 'code',
@@ -1361,5 +2431,36 @@ export class AuthService {
     });
 
     return list;
+  }
+
+  /**
+   * Minimal, public-by-slug metadata for self-registration screens.
+   * Never exposes users, student data, or authenticated academic endpoints.
+   */
+  async getRegistrationMetadata(institutionSlug: string) {
+    const slug = institutionSlug?.trim();
+    if (!slug) {
+      throw new BadRequestException('معرّف المؤسسة مطلوب');
+    }
+    const institution = await this.prisma.institution.findFirst({
+      where: { slug },
+      select: { id: true, name: true, slug: true },
+    });
+    if (!institution) {
+      throw new NotFoundException('المؤسسة غير موجودة');
+    }
+    const [departments, academicLevels] = await Promise.all([
+      this.prisma.department.findMany({
+        where: { institutionId: institution.id },
+        select: { id: true, name: true, code: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.academicLevel.findMany({
+        where: { institutionId: institution.id },
+        select: { id: true, name: true, departmentId: true, orderIndex: true },
+        orderBy: { orderIndex: 'asc' },
+      }),
+    ]);
+    return { institution, departments, academicLevels };
   }
 }

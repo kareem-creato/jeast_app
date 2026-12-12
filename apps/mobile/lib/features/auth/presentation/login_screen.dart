@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/l10n/app_localizations.dart';
 import '../../../core/l10n/locale_provider.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/tenancy/tenancy_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../domain/user_role.dart';
@@ -24,17 +25,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   UserRole _selectedRole = UserRole.student;
   bool _obscurePassword = true;
 
-  final List<Map<String, String>> _sampleInstitutions = [
-    {'name': 'جامعة جسر النموذجية', 'slug': 'jeasr-demo'},
-    {'name': 'أكاديمية جسر الدولية', 'slug': 'jeasr-global'},
-    {'name': 'جامعة المستقبل التكنولوجية', 'slug': 'jeasr-tech'},
-  ];
+  // Populated only from the protected backend institution directory.
+  final List<Map<String, String>> _institutions = [];
 
   @override
   void initState() {
     super.initState();
     final tenancy = ref.read(tenancyProvider);
     _slugController = TextEditingController(text: tenancy.institutionSlug);
+    _fetchInstitutions();
+  }
+
+  Future<void> _fetchInstitutions() async {
+    try {
+      final data = await ref
+          .read(apiClientProvider)
+          .get('/auth/institutions', requiresAuth: false) as List;
+      if (!mounted) return;
+      setState(() {
+        _institutions
+          ..clear()
+          ..addAll(
+            data.whereType<Map>().map(
+              (item) => {
+                'name': (item['name'] ?? '').toString(),
+                'slug': (item['slug'] ?? '').toString(),
+              },
+            ),
+          );
+      });
+    } catch (_) {
+      // Leave the manual slug field available when the directory is offline.
+    }
   }
 
   @override
@@ -187,7 +209,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               });
                             },
                             itemBuilder: (BuildContext context) {
-                              return _sampleInstitutions.map((inst) {
+                              return _institutions.map((inst) {
                                 return PopupMenuItem<String>(
                                   value: inst['slug'],
                                   child: Text(
@@ -197,7 +219,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               }).toList();
                             },
                           ),
-                          hintText: 'jeasr-demo',
+                          hintText: 'معرف المؤسسة',
                         ),
                         validator: (value) => value == null || value.isEmpty
                             ? 'يرجى إدخال رمز المؤسسة (institutionSlug)'

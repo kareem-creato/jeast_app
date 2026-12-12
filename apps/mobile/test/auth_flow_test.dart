@@ -17,6 +17,22 @@ class MockAuthApi extends ApiClient {
   final calls = <({String path, dynamic body, bool requiresAuth})>[];
   Future<dynamic> Function(String path, dynamic body, bool requiresAuth)?
   handler;
+  Future<dynamic> Function(
+    String path,
+    bool requiresAuth,
+    Map<String, String>? queryParams,
+  )?
+  getHandler;
+
+  @override
+  Future<dynamic> get(
+    String path, {
+    bool requiresAuth = true,
+    Map<String, String>? queryParams,
+  }) async {
+    return getHandler?.call(path, requiresAuth, queryParams) ??
+        <String, dynamic>{};
+  }
 
   @override
   Future<dynamic> post(
@@ -44,6 +60,42 @@ class MustChangeAuthNotifier extends AuthNotifier {
 class _FailingClearSessionStorage extends SecureStorageService {
   @override
   Future<void> clearSession() async => throw StateError('secure store failed');
+}
+
+class _RecordingSecureStorage extends SecureStorageService {
+  Map<String, String?> saved = {};
+
+  @override
+  Future<void> saveAuthSession({
+    required String token,
+    required String institutionSlug,
+    required String userRole,
+    required String userEmail,
+    bool mustChangePassword = false,
+    bool otpPending = false,
+  }) async {
+    saved = {
+      'token': token,
+      'institutionSlug': institutionSlug,
+      'userRole': userRole,
+      'userEmail': userEmail,
+      'mustChangePassword': mustChangePassword ? 'true' : 'false',
+      'otpPending': otpPending ? 'true' : 'false',
+    };
+  }
+}
+
+class _MustChangeRoleAuthNotifier extends AuthNotifier {
+  _MustChangeRoleAuthNotifier(super._secureStorage, super._apiClient) {
+    state = const AuthState(
+      isInitialized: true,
+      isAuthenticated: true,
+      mustChangePassword: true,
+      token: 'flagged-session-token',
+      role: UserRole.student,
+      institutionSlug: 'jeasr-demo',
+    );
+  }
 }
 
 void main() {
@@ -112,6 +164,61 @@ void main() {
         );
       },
     );
+
+    test('SEC-066 student registration stays pending until email OTP is verified', () async {
+      api.handler = (path, body, requiresAuth) async {
+        if (path == '/auth/register/student') {
+          return {
+            'requiresEmailVerification': true,
+            'email': 'student@example.test',
+            'message': 'فعّل حسابك برمز البريد.',
+            'user': {
+              'email': 'student@example.test',
+              'role': 'STUDENT',
+              'emailVerified': false,
+              'accountCode': 'ABCDE12345',
+              'institutionSlug': 'jeasr-demo',
+            },
+          };
+        }
+        if (path == '/auth/register/student/verify-otp') {
+          return {
+            'accessToken': 'verified-session-token',
+            'user': {
+              'accountCode': 'ABCDE12345',
+              'email': 'student@example.test',
+              'role': 'STUDENT',
+              'emailVerified': true,
+              'institutionSlug': 'jeasr-demo',
+            },
+          };
+        }
+        return <String, dynamic>{};
+      };
+
+      final registered = await auth.registerStudent(
+        institutionSlug: 'jeasr-demo',
+        name: 'طالب',
+        email: 'student@example.test',
+        password: 'StudentPassword123!',
+        departmentId: 'dept-1',
+        academicLevelId: 'level-1',
+      );
+
+      expect(registered, isTrue);
+      expect(auth.state.registrationOtpPending, isTrue);
+      expect(auth.state.isAuthenticated, isFalse);
+      expect(await storage.getAuthToken(), isNull);
+      expect(api.calls.single.path, '/auth/register/student');
+
+      final verified = await auth.verifyStudentRegistrationOtp('123456');
+      expect(verified, isTrue);
+      expect(api.calls.last.path, '/auth/register/student/verify-otp');
+      expect(api.calls.last.body, {'email': 'student@example.test', 'code': '123456'});
+      expect(auth.state.registrationOtpPending, isFalse);
+      expect(auth.state.isAuthenticated, isTrue);
+      expect(await storage.getAuthToken(), 'verified-session-token');
+    });
 
     test('sends admin login to its dedicated email endpoint', () async {
       api.handler = (_, _, _) async => {'otpRequired': true, 'accessToken': 'admin-otp-token'};
@@ -241,6 +348,31 @@ void main() {
         find.text('يجب تعيين كلمة مرور جديدة قبل متابعة استخدام الحساب.'),
         findsOneWidget,
       );
+    },
+  );
+
+  test(
+    'role refresh preserves mustChangePassword and otpPending security flags',
+    () async {
+      final flaggedStorage = _RecordingSecureStorage();
+      final flaggedApi = MockAuthApi(flaggedStorage);
+      flaggedApi.getHandler = (path, requiresAuth, queryParams) async =>
+          path == '/users/profile'
+              ? {
+                  'role': 'ADMIN',
+                  'institutionSlug': 'jeasr-demo',
+                  'email': 'student@example.test',
+                }
+              : <String, dynamic>{};
+
+      final notifier =
+          _MustChangeRoleAuthNotifier(flaggedStorage, flaggedApi);
+      await Future<void>.delayed(Duration.zero);
+      await notifier.refreshProfile();
+
+      expect(flaggedStorage.saved['userRole'], 'ADMIN');
+      expect(flaggedStorage.saved['mustChangePassword'], 'true');
+      expect(flaggedStorage.saved['otpPending'], 'false');
     },
   );
 }

@@ -1,6 +1,15 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service';
-import { CreateAssessmentDto, SubmitAssessmentDto, GradeSubmissionDto } from './dto/assessments.dto';
+import {
+  CreateAssessmentDto,
+  SubmitAssessmentDto,
+  GradeSubmissionDto,
+} from './dto/assessments.dto';
 import { Role, SubmissionStatus } from '@prisma/client';
 
 @Injectable()
@@ -27,10 +36,14 @@ export class AssessmentsService {
         where: { courseId: dto.courseId, facultyId, institutionId },
       });
       if (!assignment) {
-        throw new ForbiddenException('غير مصرح لك بإنشاء تكليف لمقرر دراسي لست مكلفاً بتدريسه');
+        throw new ForbiddenException(
+          'غير مصرح لك بإنشاء تكليف لمقرر دراسي لست مكلفاً بتدريسه',
+        );
       }
       if (!assignment.isCourseLead && !assignment.canCreateAssessments) {
-        throw new ForbiddenException('صلاحيتك لا تسمح بإنشاء تكليفات لهذا المقرر');
+        throw new ForbiddenException(
+          'صلاحيتك لا تسمح بإنشاء تكليفات لهذا المقرر',
+        );
       }
     }
 
@@ -38,7 +51,7 @@ export class AssessmentsService {
       data: {
         title: dto.title,
         description: dto.description,
-        maxScore: dto.maxScore || 100,
+        maxScore: dto.maxScore ?? 100,
         dueDate: new Date(dto.dueDate),
         courseId: dto.courseId,
         facultyId,
@@ -68,7 +81,9 @@ export class AssessmentsService {
 
     if (filterCourseId) {
       if (!assignedCourseIds.includes(filterCourseId)) {
-        throw new ForbiddenException('غير مصرح لك بالوصول لتكليفات هذا المقرر لعدم تكليفك بتدريسه');
+        throw new ForbiddenException(
+          'غير مصرح لك بالوصول لتكليفات هذا المقرر لعدم تكليفك بتدريسه',
+        );
       }
     }
 
@@ -110,7 +125,9 @@ export class AssessmentsService {
     const assessment = await this.prisma.assessment.findFirst({
       where: { id, institutionId },
       include: {
-        course: { select: { id: true, name: true, code: true, description: true } },
+        course: {
+          select: { id: true, name: true, code: true, description: true },
+        },
         faculty: { select: { id: true, name: true, email: true } },
         academicYear: { select: { id: true, name: true } },
         _count: { select: { submissions: true } },
@@ -126,7 +143,9 @@ export class AssessmentsService {
         where: { courseId: assessment.courseId, facultyId, institutionId },
       });
       if (!assignment) {
-        throw new ForbiddenException('غير مصرح لك بالوصول لبيانات هذا التكليف لعدم تكليفك بتدريس المقرر');
+        throw new ForbiddenException(
+          'غير مصرح لك بالوصول لبيانات هذا التكليف لعدم تكليفك بتدريس المقرر',
+        );
       }
     } else if (user.role === Role.STUDENT) {
       const enrollment = await this.prisma.enrollment.findUnique({
@@ -138,7 +157,9 @@ export class AssessmentsService {
         },
       });
       if (!enrollment) {
-        throw new ForbiddenException('أنت غير مسجل في هذا المقرر لاستعراض تفاصيل التكليف');
+        throw new ForbiddenException(
+          'أنت غير مسجل في هذا المقرر لاستعراض تفاصيل التكليف',
+        );
       }
     }
 
@@ -173,7 +194,21 @@ export class AssessmentsService {
         where: { courseId, facultyId, institutionId },
       });
       if (!assignment) {
-        throw new ForbiddenException('غير مصرح لك باستعراض تكليفات مقرر دراسي لست مكلفاً بتدريسه');
+        throw new ForbiddenException(
+          'غير مصرح لك باستعراض تكليفات مقرر دراسي لست مكلفاً بتدريسه',
+        );
+      }
+    }
+
+    if (user.role === Role.STUDENT) {
+      const enrollment = await this.prisma.enrollment.findFirst({
+        where: { studentId, courseId, institutionId },
+        select: { id: true },
+      });
+      if (!enrollment) {
+        throw new ForbiddenException(
+          'أنت غير مسجل في هذا المقرر لاستعراض تكليفاته',
+        );
       }
     }
 
@@ -183,7 +218,9 @@ export class AssessmentsService {
         faculty: { select: { name: true } },
         submissions: studentId
           ? { where: { studentId } }
-          : { select: { id: true, studentId: true, score: true, status: true } },
+          : {
+              select: { id: true, studentId: true, score: true, status: true },
+            },
       },
       orderBy: { dueDate: 'asc' },
     });
@@ -203,9 +240,19 @@ export class AssessmentsService {
   /**
    * Submit Work for Assessment (Student)
    */
-  async submitAssessment(assessmentId: string, dto: SubmitAssessmentDto, user: any) {
+  async submitAssessment(
+    assessmentId: string,
+    dto: SubmitAssessmentDto,
+    user: any,
+  ) {
     const institutionId = user.institutionId;
     const studentId = user.userId || user.sub;
+
+    if (!dto.fileUrl?.trim() && !dto.submissionText?.trim()) {
+      throw new BadRequestException(
+        'يرجى إرفاق ملف أو كتابة نص التسليم قبل الإرسال',
+      );
+    }
 
     const assessment = await this.prisma.assessment.findFirst({
       where: { id: assessmentId, institutionId },
@@ -225,7 +272,9 @@ export class AssessmentsService {
     });
 
     if (!enrollment) {
-      throw new ForbiddenException('أنت غير مسجل في هذه المادة الدراسية لتقديم هذا التكليف');
+      throw new ForbiddenException(
+        'أنت غير مسجل في هذه المادة الدراسية لتقديم هذا التكليف',
+      );
     }
 
     const isLate = new Date() > new Date(assessment.dueDate);
@@ -269,12 +318,18 @@ export class AssessmentsService {
       throw new NotFoundException('التقييم غير موجود');
     }
 
-    await this.assertFacultyCoursePermission(user, assessment.courseId, 'canViewStudentProgress');
+    await this.assertFacultyCoursePermission(
+      user,
+      assessment.courseId,
+      'canViewStudentProgress',
+    );
 
     return this.prisma.submission.findMany({
       where: { assessmentId, institutionId },
       include: {
-        student: { select: { id: true, name: true, email: true, avatarUrl: true } },
+        student: {
+          select: { id: true, name: true, email: true, avatarUrl: true },
+        },
       },
       orderBy: { submittedAt: 'desc' },
     });
@@ -283,7 +338,11 @@ export class AssessmentsService {
   /**
    * Grade Student Submission (Faculty / Admin)
    */
-  async gradeSubmission(submissionId: string, dto: GradeSubmissionDto, user: any) {
+  async gradeSubmission(
+    submissionId: string,
+    dto: GradeSubmissionDto,
+    user: any,
+  ) {
     const institutionId = user.institutionId;
 
     const submission = await this.prisma.submission.findFirst({
@@ -295,10 +354,19 @@ export class AssessmentsService {
       throw new NotFoundException('تسليم الطالب غير موجود');
     }
 
-    await this.assertFacultyCoursePermission(user, submission.assessment.courseId, 'canGradeSubmissions');
+    await this.assertFacultyCoursePermission(
+      user,
+      submission.assessment.courseId,
+      'canGradeSubmissions',
+    );
 
+    if (!Number.isFinite(dto.score) || dto.score < 0) {
+      throw new BadRequestException('الدرجة يجب أن تكون رقماً غير سالب');
+    }
     if (dto.score > submission.assessment.maxScore) {
-      throw new BadRequestException(`الدرجة لا يمكن أن تتجاوز النهاية العظمى (${submission.assessment.maxScore})`);
+      throw new BadRequestException(
+        `الدرجة لا يمكن أن تتجاوز النهاية العظمى (${submission.assessment.maxScore})`,
+      );
     }
 
     const updated = await this.prisma.submission.update({
@@ -317,16 +385,27 @@ export class AssessmentsService {
     };
   }
 
-  private async assertFacultyCoursePermission(user: any, courseId: string, permission: 'canViewStudentProgress' | 'canCreateAssessments' | 'canGradeSubmissions') {
+  private async assertFacultyCoursePermission(
+    user: any,
+    courseId: string,
+    permission:
+      'canViewStudentProgress' | 'canCreateAssessments' | 'canGradeSubmissions',
+  ) {
     if (user.role !== Role.FACULTY) return;
     const assignment = await this.prisma.facultyCourse.findFirst({
-      where: { courseId, facultyId: user.userId || user.sub, institutionId: user.institutionId },
+      where: {
+        courseId,
+        facultyId: user.userId || user.sub,
+        institutionId: user.institutionId,
+      },
     });
     if (!assignment) {
       throw new ForbiddenException('غير مصرح لك بالوصول لهذا المقرر');
     }
     if (!assignment.isCourseLead && !assignment[permission]) {
-      throw new ForbiddenException('صلاحيتك لا تسمح بتنفيذ هذا الإجراء في المقرر');
+      throw new ForbiddenException(
+        'صلاحيتك لا تسمح بتنفيذ هذا الإجراء في المقرر',
+      );
     }
   }
 }

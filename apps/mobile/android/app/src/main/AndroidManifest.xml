@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Required for QR camera scanning (mobile_scanner / permission_handler). Runtime permission is requested in-app. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
     <application
         android:label="mobile"
         android:name="${applicationName}"

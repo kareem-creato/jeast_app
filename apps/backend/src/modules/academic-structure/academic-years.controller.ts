@@ -1,10 +1,23 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, Req } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  UseGuards,
+  Req,
+} from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { Role } from '@prisma/client';
 import { AcademicYearsService } from './academic-years.service';
-import { CreateAcademicYearDto, UpdateAcademicYearDto } from './dto/academic-year.dto';
+import {
+  CreateAcademicYearDto,
+  UpdateAcademicYearDto,
+} from './dto/academic-year.dto';
 
 @Controller('academic-years')
 export class AcademicYearsController {
@@ -32,7 +45,11 @@ export class AcademicYearsController {
   @Patch(':id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
-  async update(@Req() req: any, @Param('id') id: string, @Body() dto: UpdateAcademicYearDto) {
+  async update(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() dto: UpdateAcademicYearDto,
+  ) {
     return this.academicYearsService.update(req.user.institutionId, id, dto);
   }
 

@@ -12,6 +12,8 @@ class _TestStorage extends SecureStorageService {}
 class _KnowledgeApi extends ApiClient {
   _KnowledgeApi() : super(_TestStorage());
   Map<String, dynamic>? submittedQuestion;
+  Map<String, dynamic>? studentSearchBody;
+  Map<String, dynamic>? facultySearchBody;
 
   @override
   Future<dynamic> get(String path, {bool requiresAuth = true, Map<String, String>? queryParams}) async {
@@ -22,10 +24,32 @@ class _KnowledgeApi extends ApiClient {
 
   @override
   Future<dynamic> post(String path, {dynamic body, bool requiresAuth = true}) async {
-    if (path == '/knowledge-base/search') {
+    if (path == '/knowledge-base/student-search') {
+      studentSearchBody = Map<String, dynamic>.from(body as Map);
       return {
-        'query': body['query'],
-        'resultsCount': 1,
+        'page': 1,
+        'pageSize': 10,
+        'results': [
+          {
+            'documentId': 'document-1',
+            'title': 'لائحة الدراسة والتقييم الأكاديمي 2026',
+            'course': 'القانون الأكاديمي',
+            'matches': [
+              {
+                'chunkId': 'chunk-1',
+                'page': 3,
+                'excerpt': 'يشترط حضور 75% من المحاضرات حسب اللائحة الأكاديمية.',
+                'highlights': [],
+                'score': 0.95,
+              },
+            ],
+          },
+        ],
+      };
+    }
+    if (path == '/knowledge-base/search') {
+      facultySearchBody = Map<String, dynamic>.from(body as Map);
+      return {
         'results': [
           {
             'chunkId': 'chunk-1',
@@ -68,6 +92,8 @@ void main() {
         GoRoute(path: '/knowledge-base', builder: (context, state) => const StudentKnowledgeSearchScreen()),
         GoRoute(path: '/ai-assistant', builder: (context, state) => AiAssistantScreen(
           initialSourceChunkId: state.uri.queryParameters['sourceChunkId'],
+          initialDocTitle: state.uri.queryParameters['docTitle'],
+          initialContextText: state.uri.queryParameters['contextText'],
           initialQuestion: state.uri.queryParameters['question'],
         )),
       ],
@@ -80,6 +106,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('منصة البحث'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'شروط الحضور');
+    await tester.tap(find.text('بحث'));
+    await tester.pumpAndSettle();
+    expect(api.studentSearchBody, isNotNull);
+    expect(api.studentSearchBody!['query'], isNotEmpty);
+    expect(api.studentSearchBody!.containsKey('institutionId'), isFalse);
+    expect(api.studentSearchBody!.keys,
+        unorderedEquals(['query', 'page', 'pageSize']));
     expect(find.textContaining('تطابق كلمات'), findsOneWidget);
 
     await tester.tap(find.textContaining('ناقشني في النتيجة دي'));
@@ -92,7 +126,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.submittedQuestion?['question'], 'ما نسبة الحضور المطلوبة؟');
     expect(api.submittedQuestion?['sourceChunkId'], 'chunk-1');
+    expect(api.submittedQuestion?['docTitle'],
+        'لائحة الدراسة والتقييم الأكاديمي 2026');
+    expect(api.submittedQuestion?['contextText'],
+        'يشترط حضور 75% من المحاضرات حسب اللائحة الأكاديمية.');
     expect(find.textContaining('المصادر المعتمدة: [1]'), findsOneWidget);
     expect(find.textContaining('لائحة الدراسة والتقييم الأكاديمي'), findsOneWidget);
+  });
+
+  testWidgets('faculty scope uses the privileged institution-wide search route', (tester) async {
+    final api = _KnowledgeApi();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [apiClientProvider.overrideWithValue(api)],
+      child: const MaterialApp(
+        home: StudentKnowledgeSearchScreen(facultyScope: true),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'شروط الحضور');
+    await tester.tap(find.text('بحث'));
+    await tester.pumpAndSettle();
+
+    expect(api.facultySearchBody, isNotNull);
+    expect(api.facultySearchBody!['query'], 'شروط الحضور');
+    expect(api.studentSearchBody, isNull);
+    expect(find.textContaining('تطابق كلمات'), findsOneWidget);
   });
 }

@@ -1,6 +1,14 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service';
-import { CreateAcademicYearDto, UpdateAcademicYearDto } from './dto/academic-year.dto';
+import {
+  CreateAcademicYearDto,
+  UpdateAcademicYearDto,
+} from './dto/academic-year.dto';
 
 @Injectable()
 export class AcademicYearsService {
@@ -31,6 +39,16 @@ export class AcademicYearsService {
       throw new ConflictException('السنة الدراسية بهذا الاسم موجودة بالفعل');
     }
 
+    const startDate = dto.startDate ? new Date(dto.startDate) : new Date();
+    const endDate = dto.endDate ? new Date(dto.endDate) : new Date();
+    if (
+      Number.isNaN(startDate.getTime()) ||
+      Number.isNaN(endDate.getTime()) ||
+      startDate.getTime() > endDate.getTime()
+    ) {
+      throw new BadRequestException('تاريخ نهاية السنة الدراسية يجب أن يكون بعد تاريخ البداية');
+    }
+
     if (dto.isCurrent) {
       await this.prisma.academicYear.updateMany({
         where: { institutionId, isCurrent: true },
@@ -42,15 +60,25 @@ export class AcademicYearsService {
       data: {
         institutionId,
         name: dto.name,
-        startDate: dto.startDate ? new Date(dto.startDate) : new Date(),
-        endDate: dto.endDate ? new Date(dto.endDate) : new Date(),
+        startDate,
+        endDate,
         isCurrent: dto.isCurrent ?? true,
       },
     });
   }
 
   async update(institutionId: string, id: string, dto: UpdateAcademicYearDto) {
-    await this.findOne(institutionId, id);
+    const year = await this.findOne(institutionId, id);
+
+    const startDate = dto.startDate ? new Date(dto.startDate) : year.startDate;
+    const endDate = dto.endDate ? new Date(dto.endDate) : year.endDate;
+    if (
+      Number.isNaN(startDate.getTime()) ||
+      Number.isNaN(endDate.getTime()) ||
+      startDate.getTime() > endDate.getTime()
+    ) {
+      throw new BadRequestException('تاريخ نهاية السنة الدراسية يجب أن يكون بعد تاريخ البداية');
+    }
 
     if (dto.isCurrent) {
       await this.prisma.academicYear.updateMany({
@@ -71,9 +99,40 @@ export class AcademicYearsService {
   }
 
   async remove(institutionId: string, id: string) {
-    await this.findOne(institutionId, id);
+    const year = await this.findOne(institutionId, id);
+    const [courses, lectures, assessments, documents, joinRequests] =
+      await Promise.all([
+        this.prisma.course.count({
+          where: { academicYearId: year.id, institutionId },
+        }),
+        this.prisma.lecture.count({
+          where: { academicYearId: year.id, institutionId },
+        }),
+        this.prisma.assessment.count({
+          where: { academicYearId: year.id, institutionId },
+        }),
+        this.prisma.courseDocument.count({
+          where: { academicYearId: year.id, institutionId },
+        }),
+        this.prisma.facultyJoinRequest.count({
+          where: { academicYearId: year.id, institutionId },
+        }),
+      ]);
+
+    if (
+      courses > 0 ||
+      lectures > 0 ||
+      assessments > 0 ||
+      documents > 0 ||
+      joinRequests > 0
+    ) {
+      throw new ConflictException(
+        'لا يمكن حذف السنة الدراسية لوجود مقررات أو محاضرات أو تقييمات أو مستندات أو طلبات انضمام مرتبطة بها',
+      );
+    }
+
     return this.prisma.academicYear.delete({
-      where: { id },
+      where: { id: year.id },
     });
   }
 }

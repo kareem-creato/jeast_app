@@ -43,7 +43,7 @@ class _InstitutionAccountsScreenState extends ConsumerState<InstitutionAccountsS
       }));
       if (!mounted) return;
       setState(() { _departments = result[0] is List ? result[0] : []; _levels = result[1] is List ? result[1] : []; _deliveries = jobs; });
-    } catch (e) { _notify(e.toString()); }
+    } catch (e) { _notify(sanitizeApiError(e)); }
   }
 
   Future<(bool, bool)?> _confirmDuplicates(Map result) => showDialog<(bool, bool)>(context: context, builder: (ctx) {
@@ -70,7 +70,7 @@ class _InstitutionAccountsScreenState extends ConsumerState<InstitutionAccountsS
       final user = result is Map ? (result['user'] as Map? ?? {}) : {};
       _notify('تم إنشاء الحساب. الكود: ${user['publicId'] ?? '—'}، البريد: ${result is Map ? result['emailDelivery'] ?? 'failed' : 'failed'}');
       _name.clear(); _email.clear(); _username.clear(); _password.clear(); _title.clear(); await _load();
-    } catch (e) { _notify(e.toString()); }
+    } catch (e) { _notify(sanitizeApiError(e)); }
     finally { if (mounted) setState(() => _busy = false); }
   }
 
@@ -83,7 +83,7 @@ class _InstitutionAccountsScreenState extends ConsumerState<InstitutionAccountsS
     if (value == null || value.isEmpty) { password.dispose(); return; }
     setState(() => _busy = true);
     try { final r = await ref.read(apiClientProvider).post('/institution-admin/accounts/$id/resend-credentials', body: {'password': value}); _notify('حالة الإرسال: ${r is Map ? r['emailDelivery'] : 'pending'}'); await _load(); }
-    catch (e) { _notify(e.toString()); }
+    catch (e) { _notify(sanitizeApiError(e)); }
     finally { password.clear(); password.dispose(); if (mounted) setState(() => _busy = false); }
   }
 
@@ -100,7 +100,7 @@ class _InstitutionAccountsScreenState extends ConsumerState<InstitutionAccountsS
     if (confirmed != true) return;
     setState(() => _busy = true);
     try { final r = await ref.read(apiClientProvider).postMultipartBytes('/institution-admin/accounts/import/$_kind?confirmDuplicateNames=true', bytes: file.bytes!, filename: file.name); if (mounted) setState(() => _report = Map<String, dynamic>.from(r as Map)); await _load(); }
-    catch (e) { _notify(e.toString()); }
+    catch (e) { _notify(sanitizeApiError(e)); }
     finally { if (mounted) setState(() => _busy = false); }
   }
 

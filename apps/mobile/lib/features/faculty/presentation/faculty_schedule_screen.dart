@@ -61,7 +61,7 @@ class _FacultyScheduleScreenState extends ConsumerState<FacultyScheduleScreen> {
       }
     } catch (e) {
       setState(() {
-        _errorMessage = 'تعذر تحميل الجدول الدراسي الأسبوعي: ${e.toString()}';
+        _errorMessage = 'تعذر تحميل الجدول الدراسي الأسبوعي: ${sanitizeApiError(e)}';
       });
     } finally {
       if (mounted) {

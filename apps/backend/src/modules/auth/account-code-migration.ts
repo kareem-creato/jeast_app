@@ -36,7 +36,11 @@ export async function previewMissingAccountCodes(
     client.accountCode.findMany({ select: { code: true } }),
   ]);
   const reserved = new Set(existing.map(({ code }) => code.toLowerCase()));
-  const proposed: Array<{ accountId: string; accountType: string; code: string }> = [];
+  const proposed: Array<{
+    accountId: string;
+    accountType: string;
+    code: string;
+  }> = [];
   for (const account of candidates) {
     let code: string | undefined;
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -47,7 +51,10 @@ export async function previewMissingAccountCodes(
         break;
       }
     }
-    if (!code) throw new Error('Could not preview a unique account code after 5 attempts.');
+    if (!code)
+      throw new Error(
+        'Could not preview a unique account code after 5 attempts.',
+      );
     proposed.push({
       accountId: account.id,
       accountType: account.role === Role.STUDENT ? 'student' : 'faculty',
@@ -62,21 +69,31 @@ export async function migrateMissingAccountCodes(
   options: { dryRun: true; generate?: () => string } | { dryRun: false },
 ) {
   if (options.dryRun) {
-    return { dryRun: true, proposed: await previewMissingAccountCodes(client, options.generate) };
+    return {
+      dryRun: true,
+      proposed: await previewMissingAccountCodes(client, options.generate),
+    };
   }
-  return client.$transaction(async (tx) => {
-    const candidates = await findCandidates(tx);
-    const created: Array<{ accountId: string; accountType: string; code: string }> = [];
-    for (const account of candidates) {
-      const data: AccountCodeCreateData = {
-        accountType: account.role === Role.STUDENT ? 'student' : 'faculty',
-        accountId: account.id,
-        institutionId: account.institutionId,
-        createdBy: null,
-      };
-      const inserted = await createAccountCodeWithRetry(tx, data);
-      created.push({ ...data, accountId: account.id, code: inserted.code });
-    }
-    return { dryRun: false, proposed: created };
-  }, { isolationLevel: 'Serializable' });
+  return client.$transaction(
+    async (tx) => {
+      const candidates = await findCandidates(tx);
+      const created: Array<{
+        accountId: string;
+        accountType: string;
+        code: string;
+      }> = [];
+      for (const account of candidates) {
+        const data: AccountCodeCreateData = {
+          accountType: account.role === Role.STUDENT ? 'student' : 'faculty',
+          accountId: account.id,
+          institutionId: account.institutionId,
+          createdBy: null,
+        };
+        const inserted = await createAccountCodeWithRetry(tx, data);
+        created.push({ ...data, accountId: account.id, code: inserted.code });
+      }
+      return { dryRun: false, proposed: created };
+    },
+    { isolationLevel: 'Serializable' },
+  );
 }

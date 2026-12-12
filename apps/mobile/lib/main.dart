@@ -22,7 +22,8 @@ class JeasrAppLauncher extends StatefulWidget {
 }
 
 class _JeasrAppLauncherState extends State<JeasrAppLauncher> {
-  int _selectedTargetApp = 0; // 0: Student, 1: Faculty, 2: Institution
+  // 0: launcher chooser, 1: Student, 2: Faculty, 3: Institution.
+  int _selectedTargetApp = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +38,10 @@ class _JeasrAppLauncherState extends State<JeasrAppLauncher> {
     return MaterialApp(
       title: 'jeasr / جسر - اختيار منصة التطبيق',
       debugShowCheckedModeBanner: false,
+      builder: (context, child) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: Scaffold(
         backgroundColor: AppColors.deepMidnightBlue,
         body: Center(
@@ -113,7 +118,7 @@ class _JeasrAppLauncherState extends State<JeasrAppLauncher> {
                   tileColor: Colors.red.shade50,
                   leading: const Icon(Icons.account_balance_rounded, color: AppColors.burgundy, size: 32),
                   title: const Text('3. تطبيق جسر إدارة المؤسسة (jeasr Institution)', style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: const Text('لوحة التحكم، الجدولة المركزية وسحب/إفلات التقويم، وقاعدة المعرفة', style: TextStyle(fontSize: 11)),
+                  subtitle: const Text('لوحة التحكم، الجدولة المركزية وفحص التعارضات، وقاعدة المعرفة', style: TextStyle(fontSize: 11)),
                   trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
                   onTap: () => setState(() => _selectedTargetApp = 3),
                 ),

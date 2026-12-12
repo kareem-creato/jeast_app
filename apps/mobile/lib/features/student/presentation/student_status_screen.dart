@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../domain/student_status_model.dart';
 import '../providers/student_status_provider.dart';
@@ -26,7 +27,7 @@ class StudentStatusScreen extends ConsumerWidget {
       ],
       body: statusAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, stack) => Center(child: Text('Error: $err')),
+        error: (err, stack) => Center(child: Text(sanitizeApiError(err))),
         data: (status) => SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -419,10 +420,30 @@ class StudentStatusScreen extends ConsumerWidget {
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            onPressed: () {
-                              ref.read(studentStatusProvider.notifier).markAssessmentSubmitted(item.id);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('تم إرسال التقييم بنجاح!')),
+                            onPressed: () async {
+                              final text =
+                                  await showDialog<String>(
+                                context: context,
+                                builder: (_) => _AssessmentSubmissionDialog(
+                                  assessmentTitle: item.title,
+                                ),
+                              );
+                              if (!context.mounted || text == null) return;
+                              final messenger =
+                                  ScaffoldMessenger.of(context);
+                              final error = await ref
+                                  .read(studentStatusProvider.notifier)
+                                  .submitAssessment(
+                                    item.id,
+                                    submissionText: text,
+                                  );
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    error ??
+                                        'تم تسليم التقييم وتسجيله لدى الخادم بنجاح.',
+                                  ),
+                                ),
                               );
                             },
                             child: const Text('تسليم الآن', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
@@ -436,6 +457,84 @@ class StudentStatusScreen extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Collects the actual submission text so the student action persists real
+/// work on the server instead of only hiding the item locally.
+class _AssessmentSubmissionDialog extends StatefulWidget {
+  final String assessmentTitle;
+
+  const _AssessmentSubmissionDialog({required this.assessmentTitle});
+
+  @override
+  State<_AssessmentSubmissionDialog> createState() =>
+      _AssessmentSubmissionDialogState();
+}
+
+class _AssessmentSubmissionDialogState
+    extends State<_AssessmentSubmissionDialog> {
+  final TextEditingController _controller = TextEditingController();
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _controller.text.trim();
+    if (text.isEmpty) {
+      setState(() => _validationError = 'اكتب نص التسليم أولاً.');
+      return;
+    }
+    Navigator.of(context).pop(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('تسليم: ${widget.assessmentTitle}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'اكتب نص التسليم الذي سيُحفظ في حسابك لدى الخادم.',
+            style: TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            minLines: 3,
+            maxLines: 8,
+            maxLength: 20000,
+            textDirection: TextDirection.rtl,
+            decoration: InputDecoration(
+              hintText: 'نص التسليم...',
+              border: const OutlineInputBorder(),
+              errorText: _validationError,
+            ),
+            onChanged: (_) {
+              if (_validationError != null) {
+                setState(() => _validationError = null);
+              }
+            },
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('إلغاء'),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          child: const Text('إرسال التسليم'),
+        ),
+      ],
     );
   }
 }

@@ -42,7 +42,11 @@ describe('account code generation and validation', () => {
     await expect(
       createAccountCodeWithRetry(
         tx,
-        { accountType: 'student', accountId: 'user-1', institutionId: 'inst-1' },
+        {
+          accountType: 'student',
+          accountId: 'user-1',
+          institutionId: 'inst-1',
+        },
         { generate },
       ),
     ).resolves.toEqual({ id: 'code-row-1', code: 'B2c3D4e5F6' });
@@ -58,7 +62,11 @@ describe('account code generation and validation', () => {
     await expect(
       createAccountCodeWithRetry(
         tx,
-        { accountType: 'faculty', accountId: 'user-2', institutionId: 'inst-1' },
+        {
+          accountType: 'faculty',
+          accountId: 'user-2',
+          institutionId: 'inst-1',
+        },
         { generate, maxAttempts: 3 },
       ),
     ).rejects.toBeInstanceOf(AccountCodeCollisionError);
@@ -67,7 +75,9 @@ describe('account code generation and validation', () => {
   });
 
   it('does not retry non-unique database errors', async () => {
-    const query = jest.fn().mockRejectedValue(new Error('database unavailable'));
+    const query = jest
+      .fn()
+      .mockRejectedValue(new Error('database unavailable'));
     const tx = { $queryRaw: query };
 
     await expect(

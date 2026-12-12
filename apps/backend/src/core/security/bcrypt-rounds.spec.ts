@@ -2,7 +2,7 @@ import { getBcryptRounds } from './bcrypt-rounds';
 
 describe('getBcryptRounds', () => {
   it('defaults to production-safe cost 12', () => {
-    expect(getBcryptRounds({} as NodeJS.ProcessEnv)).toBe(12);
+    expect(getBcryptRounds({})).toBe(12);
   });
 
   it('allows cost 4 only in Jest/test mode', () => {
@@ -10,13 +10,13 @@ describe('getBcryptRounds', () => {
       getBcryptRounds({
         NODE_ENV: 'test',
         BCRYPT_ROUNDS: '4',
-      } as NodeJS.ProcessEnv),
+      }),
     ).toBe(4);
     expect(() =>
       getBcryptRounds({
         NODE_ENV: 'production',
         BCRYPT_ROUNDS: '4',
-      } as NodeJS.ProcessEnv),
+      }),
     ).toThrow('at least 10');
   });
 
@@ -26,7 +26,7 @@ describe('getBcryptRounds', () => {
         getBcryptRounds({
           NODE_ENV: 'test',
           BCRYPT_ROUNDS: value,
-        } as NodeJS.ProcessEnv),
+        }),
       ).toThrow();
     }
   });

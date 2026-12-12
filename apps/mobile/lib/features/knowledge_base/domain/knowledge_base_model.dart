@@ -71,3 +71,53 @@ class SemanticSearchResultChunk {
     );
   }
 }
+
+/// A UI-neutral hit produced from either the student-scoped endpoint or the
+/// admin/faculty endpoint. Both paths are protected and tenant-scoped on the
+/// server; the client never sends an institution id.
+class KnowledgeSearchHit {
+  final String documentId;
+  final String documentTitle;
+  final String course;
+  final String chunkId;
+  final String excerpt;
+  final double score;
+  final int? page;
+
+  const KnowledgeSearchHit({
+    required this.documentId,
+    required this.documentTitle,
+    required this.course,
+    required this.chunkId,
+    required this.excerpt,
+    required this.score,
+    this.page,
+  });
+
+  factory KnowledgeSearchHit.fromAdminJson(Map<String, dynamic> json) {
+    return KnowledgeSearchHit(
+      documentId: (json['documentId'] ?? '').toString(),
+      documentTitle: (json['documentTitle'] ?? '').toString(),
+      course: (json['course'] ?? json['fileName'] ?? '').toString(),
+      chunkId: (json['chunkId'] ?? '').toString(),
+      excerpt: (json['content'] ?? '').toString(),
+      score: (json['similarityScore'] as num?)?.toDouble() ?? 0,
+      page: (json['chunkIndex'] as num?)?.toInt(),
+    );
+  }
+
+  factory KnowledgeSearchHit.fromStudentMatch(
+    Map<String, dynamic> document,
+    Map<String, dynamic> match,
+  ) {
+    return KnowledgeSearchHit(
+      documentId: (document['documentId'] ?? '').toString(),
+      documentTitle: (document['title'] ?? '').toString(),
+      course: (document['course'] ?? '').toString(),
+      chunkId: (match['chunkId'] ?? '').toString(),
+      excerpt: (match['excerpt'] ?? '').toString(),
+      score: (match['score'] as num?)?.toDouble() ?? 0,
+      page: (match['page'] as num?)?.toInt(),
+    );
+  }
+}

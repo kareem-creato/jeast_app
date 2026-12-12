@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service';
 import { CreateDepartmentDto, UpdateDepartmentDto } from './dto/department.dto';
 
@@ -11,7 +16,9 @@ export class DepartmentsService {
     return this.prisma.department.findMany({
       where: { institutionId },
       include: {
-        _count: { select: { academicLevels: true, students: true, courses: true } },
+        _count: {
+          select: { academicLevels: true, students: true, courses: true },
+        },
       },
       orderBy: { createdAt: 'asc' },
     });
@@ -29,7 +36,9 @@ export class DepartmentsService {
     });
 
     if (!dept || dept.institutionId !== institutionId) {
-      throw new NotFoundException('القسم غير موجود أو غير تابع لمؤسستك التعليمية');
+      throw new NotFoundException(
+        'القسم غير موجود أو غير تابع لمؤسستك التعليمية',
+      );
     }
 
     return dept;
@@ -48,7 +57,9 @@ export class DepartmentsService {
     });
 
     if (existingCode) {
-      throw new ConflictException(`كود القسم (${dto.code}) موجود بالفعل داخل مؤسستك`);
+      throw new ConflictException(
+        `كود القسم (${dto.code}) موجود بالفعل داخل مؤسستك`,
+      );
     }
 
     return this.prisma.department.create({
@@ -73,7 +84,9 @@ export class DepartmentsService {
         },
       });
       if (existingCode) {
-        throw new ConflictException(`كود القسم (${dto.code}) مستخدم بالفعل في قسم آخر`);
+        throw new ConflictException(
+          `كود القسم (${dto.code}) مستخدم بالفعل في قسم آخر`,
+        );
       }
     }
 
@@ -88,6 +101,42 @@ export class DepartmentsService {
 
   async deleteDepartment(id: string, user: any) {
     const dept = await this.getDepartmentById(id, user);
+    const institutionId = user.institutionId;
+
+    const [levels, students, courses, lectures, documents, facultyAssignments] =
+      await Promise.all([
+        this.prisma.academicLevel.count({
+          where: { departmentId: dept.id, institutionId },
+        }),
+        this.prisma.user.count({
+          where: { departmentId: dept.id, institutionId },
+        }),
+        this.prisma.course.count({
+          where: { departmentId: dept.id, institutionId },
+        }),
+        this.prisma.lecture.count({
+          where: { departmentId: dept.id, institutionId },
+        }),
+        this.prisma.courseDocument.count({
+          where: { departmentId: dept.id, institutionId },
+        }),
+        this.prisma.facultyDepartment.count({
+          where: { departmentId: dept.id, institutionId },
+        }),
+      ]);
+
+    if (
+      levels > 0 ||
+      students > 0 ||
+      courses > 0 ||
+      lectures > 0 ||
+      documents > 0 ||
+      facultyAssignments > 0
+    ) {
+      throw new ConflictException(
+        'لا يمكن حذف القسم لوجود مستويات أو طلاب أو مقررات أو محاضرات أو مستندات أو تكليفات تدريس مرتبطة به',
+      );
+    }
 
     await this.prisma.department.delete({
       where: { id: dept.id },

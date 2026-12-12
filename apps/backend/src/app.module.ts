@@ -1,10 +1,18 @@
-import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
+import {
+  Module,
+  NestModule,
+  MiddlewareConsumer,
+  ValidationPipe,
+} from '@nestjs/common';
+import { APP_GUARD, APP_PIPE } from '@nestjs/core';
 
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 
 import { PrismaModule } from './core/database/prisma.module';
 import { TenancyMiddleware } from './core/tenancy/tenancy.middleware';
+import { AbuseRateLimitMiddleware } from './core/security/abuse-rate-limit.middleware';
+import { JwtAuthGuard } from './modules/auth/jwt-auth.guard';
 
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
@@ -45,10 +53,23 @@ import { AssessmentsModule } from './modules/assessments/assessments.module';
 
   controllers: [AppController],
 
-  providers: [AppService],
+  providers: [
+    AppService,
+    // Default-deny: every route must authenticate unless explicitly @Public().
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    // DTO validation is enforced everywhere, including routes without a local pipe.
+    {
+      provide: APP_PIPE,
+      useValue: new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    },
+  ],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(TenancyMiddleware).forRoutes('*');
+    consumer.apply(TenancyMiddleware, AbuseRateLimitMiddleware).forRoutes('*');
   }
 }

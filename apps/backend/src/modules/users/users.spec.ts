@@ -28,9 +28,11 @@ describe('UsersService (Profile Management)', () => {
     prismaService = {
       user: {
         findUnique: jest.fn().mockResolvedValue(mockUser),
-        update: jest.fn().mockImplementation(({ data }) =>
-          Promise.resolve({ ...mockUser, ...data }),
-        ),
+        update: jest
+          .fn()
+          .mockImplementation(({ data }) =>
+            Promise.resolve({ ...mockUser, ...data }),
+          ),
       },
     };
 
@@ -76,5 +78,17 @@ describe('UsersService (Profile Management)', () => {
     await expect(
       usersService.updateProfile('nonexistent-id', { name: 'اسم جديد' }),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  it('rejects avatar bytes that do not match the declared extension', () => {
+    const assertSignature = (usersService as any).assertImageSignature.bind(
+      usersService,
+    );
+    expect(() =>
+      assertSignature(Buffer.from([0xff, 0xd8, 0xff, 0xd9]), '.jpg'),
+    ).not.toThrow();
+    expect(() =>
+      assertSignature(Buffer.from('<script>alert(1)</script>'), '.png'),
+    ).toThrow(BadRequestException);
   });
 });

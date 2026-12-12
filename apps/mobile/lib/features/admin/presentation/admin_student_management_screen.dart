@@ -53,7 +53,7 @@ class _AdminStudentManagementScreenState extends ConsumerState<AdminStudentManag
       await _fetchStudents();
     } catch (e) {
       setState(() {
-        _errorMessage = e.toString();
+        _errorMessage = sanitizeApiError(e);
       });
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -73,7 +73,7 @@ class _AdminStudentManagementScreenState extends ConsumerState<AdminStudentManag
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
+          SnackBar(content: Text(sanitizeApiError(e))),
         );
       }
     }
@@ -140,7 +140,7 @@ class _AdminStudentManagementScreenState extends ConsumerState<AdminStudentManag
                 } catch (e) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(e.toString())),
+                      SnackBar(content: Text(sanitizeApiError(e))),
                     );
                   }
                 }
@@ -211,7 +211,7 @@ class _AdminStudentManagementScreenState extends ConsumerState<AdminStudentManag
                 } catch (e) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(e.toString())),
+                      SnackBar(content: Text(sanitizeApiError(e))),
                     );
                   }
                 }
@@ -238,7 +238,7 @@ class _AdminStudentManagementScreenState extends ConsumerState<AdminStudentManag
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
+          SnackBar(content: Text(sanitizeApiError(e))),
         );
       }
     }

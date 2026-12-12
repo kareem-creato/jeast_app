@@ -1,8 +1,16 @@
-import { IsString, IsNotEmpty, IsOptional, IsBoolean, IsDateString } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsOptional,
+  IsBoolean,
+  IsDateString,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateAcademicYearDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(160)
   name: string;
 
   @IsDateString()
@@ -21,6 +29,8 @@ export class CreateAcademicYearDto {
 export class UpdateAcademicYearDto {
   @IsString()
   @IsOptional()
+  @IsNotEmpty()
+  @MaxLength(160)
   name?: string;
 
   @IsDateString()

@@ -6,6 +6,8 @@ import { JwtService } from '@nestjs/jwt';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { getBcryptRounds } from '../../core/security/bcrypt-rounds';
+import { OtpRateLimits } from './otp-rate-limits';
+import { OtpSendLifecycleService } from './otp-send-lifecycle';
 
 describe('AuthService Expansion (Email OTP & Security)', () => {
   let authService: AuthService;
@@ -27,20 +29,56 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
       user: {
         findFirst: jest.fn(),
         findUnique: jest.fn().mockResolvedValue(mockUser),
-        update: jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...mockUser, ...data })),
+        update: jest
+          .fn()
+          .mockImplementation(({ data }) =>
+            Promise.resolve({ ...mockUser, ...data }),
+          ),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
 
     emailService = {
-      sendOtpEmail: jest.fn().mockResolvedValue(true),
+      sendOtpEmail: jest.fn().mockResolvedValue('ACCEPTED'),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
         { provide: PrismaService, useValue: prismaService },
-        { provide: JwtService, useValue: { sign: jest.fn().mockReturnValue('mock-jwt-token') } },
+        {
+          provide: JwtService,
+          useValue: { sign: jest.fn().mockReturnValue('mock-jwt-token') },
+        },
         { provide: EmailService, useValue: emailService },
+        {
+          provide: OtpRateLimits,
+          useValue: {
+            assertVerificationAllowed: jest.fn().mockResolvedValue(undefined),
+            clearVerification: jest.fn().mockResolvedValue(undefined),
+            reserveSend: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: OtpSendLifecycleService,
+          useValue: {
+            begin: jest.fn(async (input: any) => {
+              await input.persist?.({ user: prismaService.user });
+              return {
+                attemptId: 'attempt-1',
+                ownerId: 'owner-1',
+                generation: 2,
+                state: 'SENDING',
+                purpose: input.purpose,
+                subject: input.subject,
+                recipient: input.recipient,
+                aggregateKey: `otp-send:${input.subject}`,
+                messageId: 'message-1@otp.jeasr.local',
+              };
+            }),
+            finalize: jest.fn().mockResolvedValue(undefined),
+          },
+        },
       ],
     }).compile();
 
@@ -51,11 +89,23 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
     const res = await authService.sendOtp('user-1');
 
     expect(res.success).toBe(true);
-    expect(prismaService.user.update).toHaveBeenCalled();
-    const updateData = prismaService.user.update.mock.calls[0][0].data;
+    expect(prismaService.user.updateMany).toHaveBeenCalled();
+    const updateData = prismaService.user.updateMany.mock.calls[0][0].data;
     expect(updateData.emailOtpHash).toBeDefined();
     expect(updateData.emailOtpExpires).toBeInstanceOf(Date);
-    expect(emailService.sendOtpEmail).toHaveBeenCalledWith('test@jeasr.edu', expect.any(String), 'Test User');
+    expect(emailService.sendOtpEmail).toHaveBeenCalledWith(
+      'test@jeasr.edu',
+      expect.any(String),
+      'Test User',
+      expect.objectContaining({
+        attemptId: expect.any(String),
+        ownerId: expect.any(String),
+        generation: 2,
+        state: 'SENDING',
+        purpose: 'email',
+        recipient: 'test@jeasr.edu',
+      }),
+    );
   });
 
   it('verifyOtp marks email as verified and purges OTP hash to prevent replay attacks', async () => {
@@ -103,8 +153,22 @@ describe('AuthService Expansion (Email OTP & Security)', () => {
       Promise.resolve(where.id === 'user-2' ? secondAccount : mockUser),
     );
     await authService.sendOtp('user-2');
-    expect(prismaService.user.findUnique).toHaveBeenCalledWith({ where: { id: 'user-2' } });
-    expect(emailService.sendOtpEmail).toHaveBeenCalledWith(secondAccount.email, expect.any(String), secondAccount.name);
+    expect(prismaService.user.findUnique).toHaveBeenCalledWith({
+      where: { id: 'user-2' },
+    });
+    expect(emailService.sendOtpEmail).toHaveBeenCalledWith(
+      secondAccount.email,
+      expect.any(String),
+      secondAccount.name,
+      expect.objectContaining({
+        attemptId: expect.any(String),
+        ownerId: expect.any(String),
+        generation: 2,
+        state: 'SENDING',
+        purpose: 'email',
+        recipient: secondAccount.email,
+      }),
+    );
     const sentOtp = emailService.sendOtpEmail.mock.calls[0][1];
     prismaService.user.findUnique.mockResolvedValueOnce({
       ...secondAccount,

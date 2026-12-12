@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../../core/l10n/app_localizations.dart';
 import '../../../core/l10n/locale_provider.dart';
-import '../../../core/network/network_info_service.dart';
+import '../../../core/router/navigation_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../domain/lecture_model.dart';
 import '../providers/lecture_provider.dart';
@@ -26,7 +25,7 @@ class LecturesScreen extends ConsumerWidget {
         title: const Text('جدول المحاضرات وتسجيل الحضور'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.go('/dashboard'),
+          onPressed: () => NavigationService.safeBack(context, ref),
         ),
         actions: [
           IconButton(
@@ -52,6 +51,22 @@ class LecturesScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (lectureState.error != null)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 16),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.red.shade200),
+                      ),
+                      child: Text(
+                        lectureState.error!,
+                        style: TextStyle(color: Colors.red.shade800, fontSize: 13),
+                      ),
+                    ),
+
                   // 15-Minute Pre-Lecture Notification Banner
                   if (preLectureAlerts.isNotEmpty) ...[
                     ...preLectureAlerts.map((alertLect) => _buildNotificationBanner(context, alertLect)),
@@ -296,7 +311,13 @@ class LecturesScreen extends ConsumerWidget {
 
                       if (result != null && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('${result.message} (الشبكة: ${result.wifiSsid})')),
+                          SnackBar(
+                            content: Text(
+                              result.networkVerified
+                                  ? result.message
+                                  : '${result.message} (لم تثبت الشبكة من التطبيق؛ القرار للخادم)',
+                            ),
+                          ),
                         );
                       }
                     },
@@ -317,7 +338,13 @@ class LecturesScreen extends ConsumerWidget {
 
                       if (result != null && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('${result.message} (الشبكة: ${result.wifiSsid})')),
+                          SnackBar(
+                            content: Text(
+                              result.networkVerified
+                                  ? result.message
+                                  : '${result.message} (لم تثبت الشبكة من التطبيق؛ القرار للخادم)',
+                            ),
+                          ),
                         );
                       }
                     },
@@ -332,21 +359,20 @@ class LecturesScreen extends ConsumerWidget {
                 children: [
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo),
-                    onPressed: () async {
-                      ref.read(lectureProvider.notifier).startOnlineHeartbeat(lecture.id);
-
-                      final networkInfo = await ref.read(networkInfoServiceProvider).getWifiNetworkInfo();
-                      final wifiSsid = networkInfo['ssid'] as String? ?? 'افتراضي أونلاين';
-
-                      await ref.read(lectureProvider.notifier).checkInWithQrToken(
-                            lectureId: lecture.id,
-                            qrToken: 'QR_ONLINE_LIVE',
-                            wifiSsid: wifiSsid,
-                          );
-
+                    onPressed: () {
+                      // No fabricated QR token and no client-side presence
+                      // proof. Heartbeats are sent to the protected backend
+                      // endpoint and only count after a valid check-in exists.
+                      ref
+                          .read(lectureProvider.notifier)
+                          .startOnlineHeartbeat(lecture.id);
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('تم الانضمام للبث المباشر وبدء النبضة التفاعلية (Heartbeat 60s)')),
+                          const SnackBar(
+                            content: Text(
+                              'تم تفعيل نبضة المتابعة. سجّل حضورك برمز صالح من المدرس ليُحتسب التواجد.',
+                            ),
+                          ),
                         );
                       }
                     },

@@ -7,7 +7,9 @@ export class UpdateAccountEmailDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ description: 'New temporary password sent to the corrected email.' })
+  @ApiProperty({
+    description: 'New temporary password sent to the corrected email.',
+  })
   @IsString()
   @IsNotEmpty()
   @Matches(PASSWORD_POLICY_REGEX)

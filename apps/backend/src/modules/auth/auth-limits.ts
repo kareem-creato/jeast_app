@@ -6,6 +6,10 @@ export interface AuthLimits {
   changePasswordFailureLimit: number;
   jwtExpiresIn: string;
   loginEventRetentionMonths: number;
+  otpVerificationFailureLimit: number;
+  otpVerificationWindowMs: number;
+  otpSendCooldownMs: number;
+  otpSendMaxPerHour: number;
 }
 
 function positiveInteger(name: string, fallback: number): number {
@@ -34,5 +38,14 @@ export function getAuthLimits(): AuthLimits {
       'LOGIN_EVENT_RETENTION_MONTHS',
       12,
     ),
+    otpVerificationFailureLimit: positiveInteger(
+      'OTP_VERIFY_FAILURE_LIMIT',
+      5,
+    ),
+    otpVerificationWindowMs:
+      positiveInteger('OTP_VERIFY_WINDOW_MINUTES', 15) * 60_000,
+    otpSendCooldownMs:
+      positiveInteger('OTP_RESEND_COOLDOWN_SECONDS', 60) * 1000,
+    otpSendMaxPerHour: positiveInteger('OTP_SEND_MAX_PER_HOUR', 5),
   };
 }

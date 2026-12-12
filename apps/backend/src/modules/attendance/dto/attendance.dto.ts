@@ -1,9 +1,19 @@
-import { IsNotEmpty, IsString, IsArray, IsEnum, IsOptional } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  IsArray,
+  IsEnum,
+  ArrayMaxSize,
+  ValidateNested,
+  MaxLength,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 import { AttendanceStatus } from '@prisma/client';
 
 export class AttendanceRosterItemDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(128)
   studentId: string;
 
   @IsEnum(AttendanceStatus)
@@ -16,5 +26,8 @@ export class MarkLectureAttendanceDto {
   lectureId: string;
 
   @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => AttendanceRosterItemDto)
   roster: AttendanceRosterItemDto[];
 }

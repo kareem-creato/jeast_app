@@ -85,6 +85,33 @@ describe('KnowledgeBaseService', () => {
     });
   });
 
+  it('normalizes Arabic diacritics, hamza forms, ta marbuta and Arabic digits for search', () => {
+    expect((service as any).normalizeArabic('أَحْكامٌ، ة ١٢٣')).toBe(
+      'احكام ه 123',
+    );
+    const match = (service as any).makeSearchMatch(
+      'تشرح أَحْكام اللائحة الدراسية.',
+      'احكام',
+      4,
+      'chunk-id',
+      0.82,
+    );
+    expect(match.page).toBe(4);
+    expect(
+      match.excerpt.slice(match.highlights[0].start, match.highlights[0].end),
+    ).toBe('أَحْكام');
+    expect(match.score).toBe(0.82);
+  });
+
+  it('rejects short student queries before database access', async () => {
+    await expect(
+      service.searchStudentDocuments(
+        { query: 'اب' },
+        { ...institutionUser, role: 'STUDENT' },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('rejects content that only claims to be a PDF', async () => {
     await expect(
       service.uploadPdf(

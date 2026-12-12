@@ -1,5 +1,15 @@
 import 'package:mobile/core/network/api_client.dart';
 
+String registrationErrorMessage(Object error) {
+  if (error is ApiException) {
+    if (error.statusCode == 429) {
+      return 'تم إيقاف المحاولات مؤقتاً. انتظر 15 دقيقة ثم حاول مجدداً.';
+    }
+    return sanitizeApiText(error.message);
+  }
+  return 'تعذر إكمال التسجيل أو التحقق من البريد. حاول مجدداً.';
+}
+
 final RegExp _accountCodePattern = RegExp(
   r'^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{10}$',
 );

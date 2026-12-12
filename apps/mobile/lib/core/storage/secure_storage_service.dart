@@ -13,6 +13,7 @@ class SecureStorageService {
       'jeasr_must_change_password_secure';
   static const String _keyDeviceId = 'jeasr_device_id_secure';
   static const String _keyOtpPending = 'jeasr_otp_pending_secure';
+  static const String _keyPendingRegistration = 'jeasr_pending_registration_secure';
 
   final FlutterSecureStorage _storage;
 
@@ -54,6 +55,45 @@ class SecureStorageService {
     return id;
   }
 
+  /// TASK-1D-R7: persist non-secret pending registration (reference + email +
+  /// institution); NEVER the OTP. Restored after app restart. Cleared on
+  /// verified success or explicit terminal state.
+  Future<void> savePendingRegistration({
+    required String registrationReference,
+    required String email,
+    String? institutionSlug,
+  }) async {
+    await _storage.write(
+      key: _keyPendingRegistration,
+      value: jsonEncode({
+        'registrationReference': registrationReference,
+        'email': email,
+        'institutionSlug': institutionSlug,
+      }),
+    );
+  }
+
+  Future<Map<String, String?>?> getPendingRegistration() async {
+    final raw = await _storage.read(key: _keyPendingRegistration);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return {
+        'registrationReference': m['registrationReference']?.toString(),
+        'email': m['email']?.toString(),
+        'institutionSlug': m['institutionSlug']?.toString(),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> clearPendingRegistration() async {
+    try {
+      await _storage.delete(key: _keyPendingRegistration);
+    } catch (_) {}
+  }
+
   Future<String?> getAuthToken() async {
     return await _storage.read(key: _keyJwtToken);
   }
@@ -88,6 +128,7 @@ class SecureStorageService {
       _keyUserEmail,
       _keyMustChangePassword,
       _keyOtpPending,
+      _keyPendingRegistration,
     ]) {
       try {
         await _storage.delete(key: key);

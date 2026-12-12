@@ -1,4 +1,10 @@
-import { Injectable, CanActivate, ExecutionContext, ForbiddenException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
 import { ROLES_KEY } from './roles.decorator';
@@ -23,12 +29,16 @@ export class RolesGuard implements CanActivate {
     const { user, url, method } = request;
 
     if (!user || !user.role) {
-      this.logger.warn(`[RolesGuard Audit] REJECTED - Missing user or role context on ${method} ${url}`);
+      this.logger.warn(
+        `[RolesGuard Audit] REJECTED - Missing user or role context on ${method} ${url}`,
+      );
       throw new ForbiddenException('Access denied: User role not identified');
     }
 
     const userRoleStr = (user.role as string).toUpperCase().trim();
-    const normalizedRequiredRoles = requiredRoles.map((r) => (r as string).toUpperCase().trim());
+    const normalizedRequiredRoles = requiredRoles.map((r) =>
+      (r as string).toUpperCase().trim(),
+    );
 
     // Single Canonical Model: ADMIN, FACULTY, STUDENT
     const hasRole = normalizedRequiredRoles.includes(userRoleStr);
@@ -43,7 +53,9 @@ export class RolesGuard implements CanActivate {
       this.logger.warn(
         `[RolesGuard Audit] REJECTED - User ${user.userId || user.sub} with role "${userRoleStr}" attempted to access ${method} ${url} (Requires: [${normalizedRequiredRoles.join(', ')}])`,
       );
-      throw new ForbiddenException(`Access denied: Requires one of [${normalizedRequiredRoles.join(', ')}] roles`);
+      throw new ForbiddenException(
+        `Access denied: Requires one of [${normalizedRequiredRoles.join(', ')}] roles`,
+      );
     }
 
     return true;

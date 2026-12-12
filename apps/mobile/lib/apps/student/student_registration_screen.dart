@@ -6,6 +6,7 @@ import '../../packages/design_system/app_colors.dart';
 import '../../packages/design_system/jeasr_ui_components.dart';
 import '../../core/network/api_client.dart';
 import '../../features/auth/providers/auth_provider.dart';
+import '../../features/auth/presentation/registration_otp_dialog.dart';
 
 class StudentRegistrationScreen extends ConsumerStatefulWidget {
   const StudentRegistrationScreen({super.key});
@@ -26,6 +27,7 @@ class _StudentRegistrationScreenState extends ConsumerState<StudentRegistrationS
   String? _selectedDepartmentId;
 
   List<dynamic> _academicLevels = [];
+  List<dynamic> _allAcademicLevels = [];
   String? _selectedAcademicLevelId;
 
   bool _isLoadingMetaData = false;
@@ -64,15 +66,24 @@ class _StudentRegistrationScreenState extends ConsumerState<StudentRegistrationS
     }
   }
 
+  /// Registration metadata comes from a narrow public-by-slug endpoint.
+  /// The authenticated academic-structure endpoints must not be called here.
   Future<void> _fetchDepartmentsForSelectedSlug() async {
     if (_selectedSlug == null) return;
     setState(() => _isLoadingMetaData = true);
     try {
       final client = ref.read(apiClientProvider);
-      final depts = await client.get('/departments', requiresAuth: false);
+      final data = await client.get(
+        '/auth/registration-metadata/$_selectedSlug',
+        requiresAuth: false,
+      );
+      final payload = data is Map ? data : <String, dynamic>{};
+      final depts = payload['departments'] as List? ?? [];
+      final levels = payload['academicLevels'] as List? ?? [];
       setState(() {
-        _departments = depts is List ? depts : [];
-        _selectedDepartmentId = _departments.isNotEmpty ? _departments.first['id'] : null;
+        _departments = depts;
+        _allAcademicLevels = levels;
+        _selectedDepartmentId = depts.isNotEmpty ? depts.first['id'] : null;
         _academicLevels.clear();
         _selectedAcademicLevelId = null;
         if (_selectedDepartmentId != null) {
@@ -80,6 +91,10 @@ class _StudentRegistrationScreenState extends ConsumerState<StudentRegistrationS
         }
       });
     } catch (_) {
+      setState(() {
+        _departments = [];
+        _allAcademicLevels = [];
+      });
     } finally {
       setState(() => _isLoadingMetaData = false);
     }
@@ -87,22 +102,15 @@ class _StudentRegistrationScreenState extends ConsumerState<StudentRegistrationS
 
   Future<void> _fetchAcademicLevelsForSelectedDept() async {
     if (_selectedDepartmentId == null) return;
-    setState(() => _isLoadingMetaData = true);
-    try {
-      final client = ref.read(apiClientProvider);
-      final levels = await client.get(
-        '/academic-levels',
-        requiresAuth: false,
-        queryParams: {'departmentId': _selectedDepartmentId!},
-      );
-      setState(() {
-        _academicLevels = levels is List ? levels : [];
-        _selectedAcademicLevelId = _academicLevels.isNotEmpty ? _academicLevels.first['id'] : null;
-      });
-    } catch (_) {
-    } finally {
-      setState(() => _isLoadingMetaData = false);
-    }
+    final deptId = _selectedDepartmentId;
+    setState(() {
+      _academicLevels = _allAcademicLevels
+          .where((level) => level is Map && level['departmentId'] == deptId)
+          .toList();
+      _selectedAcademicLevelId = _academicLevels.isNotEmpty
+          ? _academicLevels.first['id']
+          : null;
+    });
   }
 
   void _handleRegister() async {
@@ -131,34 +139,52 @@ class _StudentRegistrationScreenState extends ConsumerState<StudentRegistrationS
           academicLevelId: _selectedAcademicLevelId!,
         );
 
-    if (success && mounted) {
-      final accountCode = ref.read(authProvider).accountCode;
+    if (!success || !mounted) return;
+
+    final authState = ref.read(authProvider);
+    if (authState.registrationOtpPending) {
       await showDialog<void>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('تم إنشاء حساب الطالب'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('تم ربط الحساب ببريدك الشخصي وتسكينه في الهيكل الأكاديمي.'),
-              if (accountCode != null) ...[
-                const SizedBox(height: 12),
-                const Text('كود الطالب لتسجيل الدخول لاحقًا:'),
-                SelectableText(accountCode, style: const TextStyle(fontWeight: FontWeight.bold)),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => NavigationService.safePop(dialogContext),
-              child: const Text('متابعة'),
-            ),
-          ],
+        barrierDismissible: false,
+        builder: (_) => RegistrationOtpDialog(
+          kind: authState.registrationOtpKind,
+          onVerified: _showAccountCodeAndContinue,
         ),
       );
-      if (mounted) context.go('/student-home');
+      return;
     }
+    _showAccountCodeAndContinue();
+  }
+
+  Future<void> _showAccountCodeAndContinue() async {
+    if (!mounted) return;
+    final accountCode = ref.read(authProvider).accountCode;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('تم توثيق حساب الطالب'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('تم تأكيد بريدك الإلكتروني وتسكينك في الهيكل الأكاديمي.'),
+            if (accountCode != null) ...[
+              const SizedBox(height: 12),
+              const Text('كود الطالب لتسجيل الدخول لاحقًا:'),
+              SelectableText(accountCode,
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => NavigationService.safePop(dialogContext),
+            child: const Text('متابعة'),
+          ),
+        ],
+      ),
+    );
+    if (mounted) context.go('/student-home');
   }
 
   @override

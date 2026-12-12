@@ -8,8 +8,17 @@ import { AcademicYearsService } from './academic-years.service';
 import { PrismaService } from '../../core/database/prisma.service';
 
 @Module({
-  controllers: [DepartmentsController, AcademicLevelsController, AcademicYearsController],
-  providers: [DepartmentsService, AcademicLevelsService, AcademicYearsService, PrismaService],
+  controllers: [
+    DepartmentsController,
+    AcademicLevelsController,
+    AcademicYearsController,
+  ],
+  providers: [
+    DepartmentsService,
+    AcademicLevelsService,
+    AcademicYearsService,
+    PrismaService,
+  ],
   exports: [DepartmentsService, AcademicLevelsService, AcademicYearsService],
 })
 export class AcademicStructureModule {}

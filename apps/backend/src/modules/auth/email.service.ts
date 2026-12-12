@@ -1,32 +1,106 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import * as nodemailer from 'nodemailer';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import {
+  OtpSendLifecycleService,
+  type OtpSendAttemptHandle,
+  type OtpSendOutcome,
+} from './otp-send-lifecycle';
+import {
+  isValidOtpCorrelationToken,
+  ResendEmailAdapter,
+  type ResendSendResult,
+} from './resend-email.adapter';
+import { ResendConfigService } from './resend.config';
+
+/**
+ * HTML-escape untrusted values before interpolating into email markup.
+ * Reuses the same five replacements already applied by `sendLoginOtpEmail`
+ * and `sendAccountCredentialsEmail`. Avoids double escaping via a single
+ * regex pass. PD-01.
+ */
+function escapeHtml(value: string): string {
+  return value.replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      })[char]!,
+  );
+}
+
+interface OtpDeliveryInput {
+  readonly to: string;
+  readonly subject: string;
+  readonly html: string;
+  readonly handle?: OtpSendAttemptHandle;
+}
 
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private transporter: nodemailer.Transporter | null = null;
 
-  constructor() {
-    const host = process.env.SMTP_HOST;
-    const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
+  constructor(
+    private readonly adapter: ResendEmailAdapter = new ResendEmailAdapter(
+      new ResendConfigService(),
+    ),
+    private readonly lifecycle?: OtpSendLifecycleService,
+  ) {}
 
-    if (host) {
-      this.transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465,
-        ...(user && pass ? { auth: { user, pass } } : {}),
-      });
-      this.logger.log(`SMTP Email Transporter initialized (${host}:${port})`);
-    } else {
-      this.logger.warn('SMTP_HOST is missing. Email endpoints are unavailable until SMTP is configured.');
+  private async deliverOtp(input: OtpDeliveryInput): Promise<OtpSendOutcome> {
+    // An OTP email is never sent unless a lifecycle-issued token is present.
+    if (!input.handle || !this.lifecycle) {
+      this.logger.warn('Resend OTP send refused without an attachable attempt');
+      return 'UNKNOWN';
     }
+    if (!isValidOtpCorrelationToken(input.handle.correlationToken)) {
+      this.logger.warn('Resend OTP send refused without a valid correlation token');
+      return 'UNKNOWN';
+    }
+
+    let result: ResendSendResult;
+    try {
+      result = await this.adapter.send({
+        to: input.to,
+        subject: input.subject,
+        html: input.html,
+        idempotencyKey: input.handle.idempotencyKey,
+        correlationToken: input.handle.correlationToken,
+      });
+    } catch {
+      this.logger.warn('Resend provider call failed before classification');
+      return 'UNKNOWN';
+    }
+
+    if (result.outcome === 'ACCEPTED') {
+      if (!input.handle || !this.lifecycle) {
+        this.logger.warn('Resend accepted without an attachable OTP attempt');
+        return 'UNKNOWN';
+      }
+      try {
+        await this.lifecycle.attachProviderMessageId(input.handle, result);
+      } catch {
+        this.logger.warn('Resend provider ID attachment failed; outcome is UNKNOWN');
+        return 'UNKNOWN';
+      }
+    }
+
+    return result.outcome;
   }
 
-  async sendOtpEmail(to: string, otp: string, userName: string = 'المستخدم'): Promise<boolean> {
-    const from = process.env.SMTP_FROM || '"منصة جسر التعليمية - Jeasr" <no-reply@jeasr.edu>';
+  async sendOtpEmail(
+    to: string,
+    otp: string,
+    userName: string = 'المستخدم',
+    handle?: OtpSendAttemptHandle,
+  ): Promise<OtpSendOutcome> {
     const subject = `رمز التحقق الخاص بك في منصة جسر: ${otp}`;
     const html = `
       <div dir="rtl" style="font-family: Arial, sans-serif; background-color: #f4f6f9; padding: 30px; text-align: right;">
@@ -35,7 +109,7 @@ export class EmailService {
             <h1 style="color: #0A192F; margin: 0; font-size: 24px;">منصة جسر التعليمية (jeasr)</h1>
             <p style="color: #718096; font-size: 14px; margin-top: 4px;">رمز التحقق من البريد الإلكتروني</p>
           </div>
-          <p style="color: #2D3748; font-size: 16px;">مرحباً <strong>${userName}</strong>،</p>
+          <p style="color: #2D3748; font-size: 16px;">مرحباً <strong>${escapeHtml(userName)}</strong>،</p>
           <p style="color: #4A5568; font-size: 15px; line-height: 1.6;">
             يرجى استخدام رمز التحقق المؤقت التالي لتأكيد ملكية بريدك الإلكتروني داخل التطبيق:
           </p>
@@ -55,44 +129,58 @@ export class EmailService {
       </div>
     `;
 
-    if (!this.transporter) {
-      throw new ServiceUnavailableException('خدمة البريد غير مهيأة؛ تعذر إرسال رمز التحقق');
-    }
-
-    try {
-      await this.transporter.sendMail({ from, to, subject, html });
-      this.logger.log('Verification email sent.');
-      return true;
-    } catch (err: any) {
-      this.logger.error('Failed to send verification email.');
-      throw new ServiceUnavailableException('تعذر إرسال رسالة التحقق؛ حاول مرة أخرى لاحقًا');
-    }
+    return this.deliverOtp({ to, subject, html, handle });
   }
 
-  async sendLoginOtpEmail(to: string, otp: string, userName: string): Promise<void> {
-    if (!this.transporter) throw new ServiceUnavailableException('خدمة البريد غير مهيأة؛ تعذر إرسال رمز الدخول');
-    const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
-    try {
-      await this.transporter.sendMail({
-        from: process.env.SMTP_FROM || 'Jeasr <no-reply@jeasr.edu>',
-        to,
-        subject: 'رمز التحقق لتسجيل الدخول إلى جسر',
-        html: `<div dir="rtl"><p>مرحباً ${escape(userName)}،</p><p>رمز الدخول: <strong>${otp}</strong></p><p>صالح لمدة 10 دقائق ولمرة واحدة.</p></div>`,
-      });
-    } catch {
-      this.logger.error('Login OTP delivery failed.');
-      throw new ServiceUnavailableException('تعذر إرسال رمز الدخول');
-    }
+  async sendLoginOtpEmail(
+    to: string,
+    otp: string,
+    userName: string,
+    handle?: OtpSendAttemptHandle,
+  ): Promise<OtpSendOutcome> {
+    const escape = (value: string) =>
+      value.replace(
+        /[&<>"']/g,
+        (char) =>
+          ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;',
+          })[char]!,
+      );
+
+    const html = `<div dir="rtl"><p>مرحباً ${escape(userName)}،</p><p>رمز الدخول: <strong>${escape(otp)}</strong></p><p>صالح لمدة 10 دقائق ولمرة واحدة.</p></div>`;
+    return this.deliverOtp({
+      to,
+      subject: 'رمز التحقق لتسجيل الدخول إلى جسر',
+      html,
+      handle,
+    });
   }
 
   async sendAccountCredentialsEmail(input: {
-    to: string; name: string; username: string; password: string; code: string;
-    institution: string; loginUrl: string;
+    to: string;
+    name: string;
+    username: string;
+    password: string;
+    code: string;
+    institution: string;
+    loginUrl: string;
   }): Promise<void> {
-    if (!this.transporter) throw new ServiceUnavailableException('خدمة البريد غير مهيأة');
-    const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    })[char]!);
+    const escape = (value: string) =>
+      value.replace(
+        /[&<>"']/g,
+        (char) =>
+          ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;',
+          })[char]!,
+      );
     const e = (value: string) => escape(value);
     const html = `<div dir="rtl" style="font-family:Arial,sans-serif"><h2>بيانات الدخول إلى جسر</h2>
       <p>مرحباً ${e(input.name)}، أنشأت مؤسسة ${e(input.institution)} حسابك.</p>
@@ -101,16 +189,58 @@ export class EmailService {
       <p>كود الدخول: <strong>${e(input.code)}</strong></p>
       <p><a href="${e(input.loginUrl)}">رابط تسجيل الدخول</a></p>
       <p>يجب تغيير كلمة المرور عند أول دخول.</p></div>`;
+
+    let result: ResendSendResult;
     try {
-      await this.transporter.sendMail({
-        from: process.env.SMTP_FROM || 'Jeasr <no-reply@jeasr.edu>',
+      result = await this.adapter.send({
         to: input.to,
         subject: 'بيانات الدخول إلى منصة جسر',
         html,
+        idempotencyKey: randomUUID(),
+        // Explicit non-attempt transactional mail: no jeasr_attempt tag.
+        correlationToken: null,
       });
     } catch {
+      result = {
+        provider: 'RESEND',
+        providerAccountId: '',
+        providerMessageId: null,
+        outcome: 'FAILED',
+        failureType: 'CONFIGURATION',
+      };
+    }
+
+    if (result.outcome !== 'ACCEPTED') {
       this.logger.error('Credential email delivery failed.');
       throw new ServiceUnavailableException('تعذر إرسال بيانات الدخول');
     }
+  }
+
+  async sendFacultyLifecycleNotification(input: {
+    to: string;
+    eventType: 'SUBMISSION' | 'APPROVAL' | 'REJECTION' | 'REAPPLICATION';
+    facultyName: string;
+    institutionName: string;
+    reason?: string;
+    idempotencyKey: string;
+  }): Promise<ResendSendResult> {
+    const titles = {
+      SUBMISSION: 'تم استلام طلب الانضمام',
+      APPROVAL: 'تمت الموافقة على طلب الانضمام',
+      REJECTION: 'تحديث بشأن طلب الانضمام',
+      REAPPLICATION: 'تم استلام طلب إعادة التقديم',
+    } as const;
+    const title = titles[input.eventType];
+    const reason = input.reason
+      ? `<p>السبب: ${escapeHtml(input.reason)}</p>`
+      : '';
+    const html = `<div dir="rtl"><h2>${escapeHtml(title)}</h2><p>مرحباً ${escapeHtml(input.facultyName)}،</p><p>المؤسسة: ${escapeHtml(input.institutionName)}</p>${reason}<p>هذه رسالة إشعار بحالة طلبك. لا تتضمن بيانات اعتماد أو رموز تحقق.</p></div>`;
+    return this.adapter.send({
+      to: input.to,
+      subject: title,
+      html,
+      idempotencyKey: input.idempotencyKey,
+      correlationToken: null,
+    });
   }
 }

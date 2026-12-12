@@ -1,4 +1,7 @@
-import { getCredentialEmailJobRetentionDays, pruneCredentialEmailJobs } from './credential-email-retention';
+import {
+  getCredentialEmailJobRetentionDays,
+  pruneCredentialEmailJobs,
+} from './credential-email-retention';
 
 describe('credential email job retention', () => {
   it('uses a 30-day default and accepts a configured positive retention period', () => {
@@ -12,14 +15,26 @@ describe('credential email job retention', () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 2 });
     const deleteMany = jest.fn().mockResolvedValue({ count: 7 });
     const now = new Date('2026-10-17T12:00:00.000Z');
-    const result = await pruneCredentialEmailJobs({ credentialEmailJob: { updateMany, deleteMany } }, now, 10);
+    const result = await pruneCredentialEmailJobs(
+      { credentialEmailJob: { updateMany, deleteMany } },
+      now,
+      10,
+    );
     const cutoff = new Date('2026-10-07T12:00:00.000Z');
 
     expect(result).toEqual({ cutoff, expiredPendingCount: 2, deletedCount: 7 });
     expect(updateMany).toHaveBeenCalledWith({
       where: { status: 'pending', updatedAt: { lt: cutoff } },
-      data: { status: 'failed', encryptedSecret: '', iv: '', authTag: '', lastError: 'delivery_expired' },
+      data: {
+        status: 'failed',
+        encryptedSecret: '',
+        iv: '',
+        authTag: '',
+        lastError: 'delivery_expired',
+      },
     });
-    expect(deleteMany).toHaveBeenCalledWith({ where: { status: { in: ['sent', 'failed'] }, updatedAt: { lt: cutoff } } });
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { status: { in: ['sent', 'failed'] }, updatedAt: { lt: cutoff } },
+    });
   });
 });

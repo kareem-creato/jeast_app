@@ -30,9 +30,12 @@ class LectureEngagementModel {
 class LectureConflictCheckResult {
   final bool hasConflict;
   final String message;
+  /// Server-confirmed creation succeeded (not just absence of conflict).
+  final bool success;
 
   LectureConflictCheckResult({
     required this.hasConflict,
     required this.message,
+    this.success = false,
   });
 }

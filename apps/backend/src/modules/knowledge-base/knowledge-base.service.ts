@@ -212,7 +212,12 @@ export class KnowledgeBaseService {
     return chunks;
   }
 
-  async uploadPdf(file: Express.Multer.File, title: string, user: any) {
+  async uploadPdf(
+    file: Express.Multer.File,
+    title: string,
+    user: any,
+    requestedScope: any = {},
+  ) {
     const institutionId = this.institution(user);
     if (
       !file ||
@@ -249,6 +254,10 @@ export class KnowledgeBaseService {
         `يتجاوز المستند الحد الأقصى للمقاطع (${limits.maxChunks} مقطع). قلّل النص المستخرج.`,
       );
     }
+    const scope = await this.validateDocumentScope(
+      requestedScope,
+      institutionId,
+    );
 
     return this.prisma.$transaction(async (tx) => {
       const doc = await tx.knowledgeDocument.create({
@@ -260,6 +269,7 @@ export class KnowledgeBaseService {
           fileData: file.buffer,
           uploadedBy: user.email || user.userId || 'Admin',
           institutionId,
+          ...scope,
         },
       });
       await tx.documentChunk.createMany({
@@ -289,6 +299,9 @@ export class KnowledgeBaseService {
         fileName: true,
         fileType: true,
         fileSize: true,
+        departmentId: true,
+        academicLevelId: true,
+        courseId: true,
         uploadedBy: true,
         createdAt: true,
         _count: { select: { chunks: true } },
@@ -337,8 +350,42 @@ export class KnowledgeBaseService {
     const words = tokenize(dto.query);
     if (!words.length)
       return { query: dto.query, resultsCount: 0, results: [] };
+    // A student may only retrieve knowledge scoped to their cohort or to a
+    // course they are enrolled in. Tenant-only filtering is not enough: it
+    // exposes another cohort's documents inside the same institution.
+    const documentWhere: any = { institutionId };
+    if (user?.role === 'STUDENT') {
+      const studentId = user.userId || user.sub;
+      const student = await this.prisma.user.findFirst({
+        where: { id: studentId, institutionId, role: 'STUDENT' },
+        select: { departmentId: true, academicLevelId: true },
+      });
+      if (!student) {
+        throw new ForbiddenException('حساب الطالب غير صالح في هذه المؤسسة');
+      }
+      const enrollments = await this.prisma.enrollment.findMany({
+        where: { studentId, institutionId },
+        select: { courseId: true },
+      });
+      const courseIds = enrollments.map((item) => item.courseId);
+      const cohortClauses: any[] = [];
+      if (student.departmentId && student.academicLevelId) {
+        cohortClauses.push({
+          departmentId: student.departmentId,
+          academicLevelId: student.academicLevelId,
+        });
+      }
+      if (courseIds.length) {
+        cohortClauses.push({ courseId: { in: courseIds } });
+      }
+      if (!cohortClauses.length) {
+        return { query: dto.query, resultsCount: 0, results: [] };
+      }
+      documentWhere.OR = cohortClauses;
+    }
+
     const chunks = await this.prisma.documentChunk.findMany({
-      where: { institutionId, document: { institutionId } },
+      where: { institutionId, document: documentWhere },
       include: {
         document: {
           select: { id: true, title: true, fileType: true, fileName: true },
@@ -373,7 +420,320 @@ export class KnowledgeBaseService {
     return { query: dto.query, resultsCount: results.length, results };
   }
 
+  private normalizeArabic(value: string): string {
+    return value
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ؤ/g, 'و')
+      .replace(/[ئىي]/g, 'ي')
+      .replace(/ة/g, 'ه')
+      .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+      .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private normalizeWithOffsets(value: string) {
+    let normalized = '';
+    const offsets: number[] = [];
+    let utf16Offset = 0;
+    for (const original of value) {
+      const transformed = original
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+        .replace(/[أإآٱ]/g, 'ا')
+        .replace(/ؤ/g, 'و')
+        .replace(/[ئىي]/g, 'ي')
+        .replace(/ة/g, 'ه')
+        .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+        .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+      for (const character of transformed) {
+        if (/\s/u.test(character)) {
+          if (normalized && !normalized.endsWith(' ')) {
+            normalized += ' ';
+            offsets.push(utf16Offset);
+          }
+        } else {
+          normalized += character;
+          offsets.push(utf16Offset);
+        }
+      }
+      utf16Offset += original.length;
+    }
+    if (normalized.endsWith(' ')) {
+      normalized = normalized.slice(0, -1);
+      offsets.pop();
+    }
+    return { normalized, offsets };
+  }
+
+  async searchStudentDocuments(dto: any, user: any) {
+    if (!dto.query?.trim() || this.normalizeArabic(dto.query).length < 3)
+      throw new BadRequestException('اكتب ثلاثة أحرف على الأقل للبحث.');
+    if (dto.query.length > 200)
+      throw new BadRequestException('يجب ألا يتجاوز الاستعلام 200 حرفاً.');
+    if (
+      dto.page != null &&
+      (!Number.isInteger(Number(dto.page)) || Number(dto.page) < 1)
+    )
+      throw new BadRequestException('رقم الصفحة غير صالح.');
+    if (
+      dto.pageSize != null &&
+      (!Number.isInteger(Number(dto.pageSize)) ||
+        Number(dto.pageSize) < 1 ||
+        Number(dto.pageSize) > 50)
+    )
+      throw new BadRequestException('حجم الصفحة يجب أن يكون بين 1 و50.');
+    const institutionId = this.institution(user);
+    const student = await this.prisma.user.findFirst({
+      where: {
+        id: user.userId,
+        institutionId,
+        role: 'STUDENT',
+        status: 'ACTIVE',
+      },
+      select: {
+        departmentId: true,
+        academicLevelId: true,
+        enrollments: { where: { institutionId }, select: { courseId: true } },
+      },
+    });
+    if (!student) throw new NotFoundException('حساب الطالب غير موجود');
+    const courseIds = student.enrollments.map(
+      (enrollment) => enrollment.courseId,
+    );
+    const query = this.normalizeArabic(dto.query);
+    const page = Math.max(1, Number(dto.page) || 1);
+    const pageSize = Math.min(50, Math.max(1, Number(dto.pageSize) || 10));
+    const rows = await this.prisma.$queryRaw<any[]>`
+      SELECT ch.id AS "chunkId", ch."documentId" AS "documentId", d.title AS "documentTitle",
+        d."fileName" AS "fileName", ch."chunkIndex" AS "chunkIndex", ch."pageNumber" AS "pageNumber",
+        ch.content AS content, c.name AS "courseTitle",
+        GREATEST(similarity(ch.normalized_content, ${query}), (
+          SELECT max(word_similarity(term, ch.normalized_content))
+          FROM unnest(string_to_array(${query}, ' ')) AS term
+        )) AS score
+      FROM document_chunks ch
+      JOIN knowledge_documents d ON d.id = ch."documentId" AND d."institutionId" = ch."institutionId"
+      LEFT JOIN courses c ON c.id = d.course_id AND c."institutionId" = d."institutionId"
+      WHERE ch."institutionId" = ${institutionId}
+        AND d."institutionId" = ${institutionId}
+        AND EXISTS (
+          SELECT 1 FROM unnest(string_to_array(${query}, ' ')) AS term
+          WHERE term <% ch.normalized_content
+        )
+        AND ((d.department_id = ${student.departmentId} AND d.academic_level_id = ${student.academicLevelId})
+          OR d.course_id = ANY(${courseIds}::text[]))
+      ORDER BY score DESC, d.title, ch."chunkIndex"
+      LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
+    const groups = new Map<string, any>();
+    for (const row of rows) {
+      const match = this.makeSearchMatch(
+        row.content,
+        dto.query,
+        row.pageNumber,
+        row.chunkId,
+        Number(row.score),
+      );
+      const group = groups.get(row.documentId) ?? {
+        documentId: row.documentId,
+        title: row.documentTitle,
+        course: row.courseTitle ?? null,
+        matches: [],
+      };
+      group.matches.push(match);
+      groups.set(row.documentId, group);
+    }
+    return { page, pageSize, results: [...groups.values()] };
+  }
+
+  private makeSearchMatch(
+    content: string,
+    query: string,
+    pageNumber: number | null,
+    chunkId: string,
+    score: number,
+  ) {
+    const words = this.normalizeArabic(query)
+      .split(' ')
+      .filter((word) => word.length > 1);
+    const indexedContent = this.normalizeWithOffsets(content);
+    const matchPosition =
+      words
+        .map((word) => indexedContent.normalized.indexOf(word))
+        .find((index) => index >= 0) ?? 0;
+    const matchedOffset = indexedContent.offsets[matchPosition] ?? 0;
+    const start = Math.max(0, matchedOffset - 120);
+    const excerpt = content.slice(start, start + 320);
+    const normalizedExcerpt = this.normalizeWithOffsets(excerpt);
+    const highlights: Array<{ start: number; end: number }> = [];
+    for (const word of words) {
+      const index = normalizedExcerpt.normalized.indexOf(word);
+      if (index >= 0) {
+        const originalStart = normalizedExcerpt.offsets[index] ?? 0;
+        const originalEnd =
+          (normalizedExcerpt.offsets[index + word.length - 1] ??
+            originalStart) + 1;
+        highlights.push({
+          start: originalStart,
+          end: Math.min(excerpt.length, originalEnd),
+        });
+      }
+    }
+    return {
+      chunkId,
+      page: pageNumber,
+      excerpt,
+      highlights,
+      score: Math.round(score * 1000) / 1000,
+    };
+  }
+
+  private async assertStudentCanReadDocument(document: any, user: any) {
+    if (document.institutionId !== user.institutionId)
+      throw new NotFoundException('المقطع غير موجود');
+    const student = await this.prisma.user.findFirst({
+      where: {
+        id: user.userId,
+        institutionId: user.institutionId,
+        role: 'STUDENT',
+      },
+      select: { departmentId: true, academicLevelId: true },
+    });
+    if (!student) throw new NotFoundException('المقطع غير موجود');
+    const cohort =
+      !!student.departmentId &&
+      !!student.academicLevelId &&
+      document.departmentId === student.departmentId &&
+      document.academicLevelId === student.academicLevelId;
+    const enrollment = document.courseId
+      ? await this.prisma.enrollment.findFirst({
+          where: {
+            institutionId: user.institutionId,
+            studentId: user.userId,
+            courseId: document.courseId,
+          },
+          select: { id: true },
+        })
+      : null;
+    if (!cohort && !enrollment)
+      throw new ForbiddenException('لا تملك صلاحية الوصول إلى هذا المقطع');
+  }
+
+  async getStudentChunkContext(chunkId: string, user: any) {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        chunkId,
+      )
+    )
+      throw new BadRequestException('معرّف المقطع غير صالح.');
+    const chunk = await this.prisma.documentChunk.findFirst({
+      where: { id: chunkId, institutionId: user.institutionId },
+      include: { document: true },
+    });
+    if (!chunk) throw new NotFoundException('المقطع غير موجود');
+    await this.assertStudentCanReadDocument(chunk.document, user);
+    const adjacent = await this.prisma.documentChunk.findMany({
+      where: {
+        documentId: chunk.documentId,
+        institutionId: user.institutionId,
+        chunkIndex: {
+          gte: Math.max(0, chunk.chunkIndex - 1),
+          lte: chunk.chunkIndex + 1,
+        },
+      },
+      orderBy: { chunkIndex: 'asc' },
+      select: { id: true, content: true, chunkIndex: true, pageNumber: true },
+    });
+    return {
+      chunkId: chunk.id,
+      documentId: chunk.documentId,
+      documentTitle: chunk.document.title,
+      fileName: chunk.document.fileName,
+      chunkIndex: chunk.chunkIndex,
+      pageNumber: chunk.pageNumber,
+      content: chunk.content,
+      similarityScore: 100,
+      adjacent,
+    };
+  }
+
+  async setDocumentScope(id: string, body: any, user: any) {
+    const institutionId = this.institution(user);
+    const document = await this.prisma.knowledgeDocument.findFirst({
+      where: { id, institutionId },
+      select: { id: true },
+    });
+    if (!document) throw new NotFoundException('الملف غير موجود');
+    const scope = await this.validateDocumentScope(body, institutionId);
+    const { courseId, departmentId, academicLevelId } = scope;
+    if (!courseId && !departmentId)
+      throw new BadRequestException(
+        'حدّد مقرراً واحداً، أو القسم والسنة معاً.',
+      );
+    return this.prisma.knowledgeDocument.update({
+      where: { id },
+      data: scope,
+      select: {
+        id: true,
+        title: true,
+        courseId: true,
+        departmentId: true,
+        academicLevelId: true,
+      },
+    });
+  }
+
+  private async validateDocumentScope(body: any, institutionId: string) {
+    const courseId = body.courseId || null;
+    const departmentId = body.departmentId || null;
+    const academicLevelId = body.academicLevelId || null;
+    if (!courseId && !departmentId && !academicLevelId) return {};
+    if (
+      !!courseId === (!!departmentId || !!academicLevelId) ||
+      !!departmentId !== !!academicLevelId
+    )
+      throw new BadRequestException(
+        'حدّد مقرراً واحداً، أو القسم والسنة معاً.',
+      );
+    if (courseId) {
+      const course = await this.prisma.course.findFirst({
+        where: { id: courseId, institutionId },
+        select: { id: true },
+      });
+      if (!course)
+        throw new BadRequestException('المقرر غير موجود في المؤسسة.');
+    } else {
+      const level = await this.prisma.academicLevel.findFirst({
+        where: { id: academicLevelId, institutionId, departmentId },
+        select: { id: true },
+      });
+      if (!level)
+        throw new BadRequestException('القسم أو السنة غير موجودة في المؤسسة.');
+    }
+    return { courseId, departmentId, academicLevelId };
+  }
+
   async getChunkSource(chunkId: string, user: any) {
+    const documentSelect = {
+      id: true,
+      title: true,
+      fileType: true,
+      fileName: true,
+      ...(user.role === 'STUDENT'
+        ? {
+            institutionId: true,
+            departmentId: true,
+            academicLevelId: true,
+            courseId: true,
+          }
+        : {}),
+    };
     const chunk = await this.prisma.documentChunk.findFirst({
       where: {
         id: chunkId,
@@ -382,12 +742,14 @@ export class KnowledgeBaseService {
       },
       include: {
         document: {
-          select: { id: true, title: true, fileType: true, fileName: true },
+          select: documentSelect,
         },
       },
     });
     if (!chunk)
       throw new NotFoundException('المصدر المحدد غير موجود ضمن ملفات مؤسستك');
+    if (user.role === 'STUDENT')
+      await this.assertStudentCanReadDocument(chunk.document, user);
     return {
       chunkId: chunk.id,
       documentId: chunk.documentId,

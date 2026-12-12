@@ -5,6 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show rootBundle;
 import '../../../core/network/api_client.dart';
 import '../../../packages/design_system/app_colors.dart';
 import '../../../packages/design_system/jeasr_ui_components.dart';
@@ -53,7 +54,7 @@ class _CohortStatusReportScreenState
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _errorMessage = e.toString());
+      if (mounted) setState(() => _errorMessage = sanitizeApiError(e));
     } finally {
       if (mounted) setState(() => _isLoadingMetaData = false);
     }
@@ -112,7 +113,7 @@ class _CohortStatusReportScreenState
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _errorMessage = e.toString());
+        setState(() => _errorMessage = sanitizeApiError(e));
       }
     } finally {
       if (mounted) setState(() => _isGeneratingReport = false);
@@ -121,8 +122,12 @@ class _CohortStatusReportScreenState
 
   Future<pw.Document> _buildPdfDocument() async {
     final pdf = pw.Document();
-    final font = await PdfGoogleFonts.cairoRegular();
-    final fontBold = await PdfGoogleFonts.cairoBold();
+    // Arabic fonts are bundled with the app. Downloading them at report time
+    // made PDF export depend on a third-party CDN and failed offline.
+    final fontData = await rootBundle.load('assets/fonts/NotoNaskhArabic-Regular.ttf');
+    final fontBoldData = await rootBundle.load('assets/fonts/NotoNaskhArabic-Bold.ttf');
+    final font = pw.Font.ttf(fontData);
+    final fontBold = pw.Font.ttf(fontBoldData);
 
     final meta = _reportData?['metadata'] ?? {};
     final students = _reportData?['studentsSummary'] ?? {};
@@ -274,7 +279,6 @@ class _CohortStatusReportScreenState
                   context: context,
                   headers: [
                     'الطالب',
-                    'كود الحساب',
                     'الحالة',
                     'المقررات',
                     'متوسط الدرجات',
@@ -283,8 +287,7 @@ class _CohortStatusReportScreenState
                   data: studentDetails
                       .map(
                         (s) => [
-                          s['name'] ?? '',
-                          s['accountCode'] ?? '',
+                          s['studentLabel'] ?? 'طالب',
                           s['status'] ?? '',
                           '${s['coursesEnrolledCount'] ?? 0}',
                           s['averageGradePercentage'] == null
@@ -319,7 +322,7 @@ class _CohortStatusReportScreenState
                     ),
                   ),
                   pw.Text(
-                    'الاسم: ${bestStudent['name']} | المعدل التراكمي الموزون: ${bestStudent['averagePercentage']}%',
+                    'الطالب الأعلى تحصيلاً | المعدل التراكمي الموزون: ${bestStudent['averagePercentage']}%',
                     style: pw.TextStyle(font: fontBold, fontSize: 11),
                   ),
                   pw.SizedBox(height: 10),
@@ -706,7 +709,7 @@ class _CohortStatusReportScreenState
                             ),
                           ),
                           Text(
-                            bestStudent['name'],
+                            bestStudent['studentLabel'] ?? 'الطالب الأعلى تحصيلاً',
                             style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.bold,
@@ -758,8 +761,7 @@ class _CohortStatusReportScreenState
               children: studentDetails
                   .map<Widget>(
                     (student) => _buildDetailTile(
-                      title:
-                          '${student['name'] ?? 'طالب'}${student['accountCode'] == null ? '' : ' · ${student['accountCode']}'}',
+                      title: student['studentLabel'] ?? 'طالب',
                       details: [
                         'الحالة: ${student['status'] == 'ACTIVE' ? 'نشط' : 'غير نشط أو بانتظار الاعتماد'}',
                         'المقررات المسجل بها: ${student['coursesEnrolledCount'] ?? 0}',

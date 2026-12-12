@@ -8,10 +8,12 @@ import {
   UploadedFile,
   UseInterceptors,
   BadRequestException,
+  Patch,
+  Param,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { KnowledgeBaseService } from './knowledge-base.service';
-import { SemanticSearchDto } from './dto/knowledge-base.dto';
+import { SemanticSearchDto, StudentSearchDto } from './dto/knowledge-base.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -37,20 +39,40 @@ export class KnowledgeBaseController {
     @Req() req: any,
   ) {
     if (!file) throw new BadRequestException('اختر ملف PDF أولاً');
-    return this.knowledgeBaseService.uploadPdf(file, title, req.user);
+    return this.knowledgeBaseService.uploadPdf(file, title, req.user, req.body);
   }
 
   @ApiOperation({ summary: 'مستندات المؤسسة المسجلة' })
-  @Roles(Role.ADMIN, Role.FACULTY, Role.STUDENT)
+  @Roles(Role.ADMIN, Role.FACULTY)
   @Get('documents')
   getDocuments(@Req() req: any) {
     return this.knowledgeBaseService.getDocuments(req.user);
   }
 
   @ApiOperation({ summary: 'البحث في نصوص ملفات PDF التابعة للمؤسسة فقط' })
-  @Roles(Role.ADMIN, Role.FACULTY, Role.STUDENT)
+  @Roles(Role.ADMIN, Role.FACULTY)
   @Post('search')
   searchSemantic(@Body() dto: SemanticSearchDto, @Req() req: any) {
     return this.knowledgeBaseService.searchSemantic(dto, req.user);
+  }
+
+  @ApiOperation({ summary: 'بحث الطالب في ملفات نطاقه الدراسي' })
+  @Roles(Role.STUDENT)
+  @Post('student-search')
+  studentSearch(@Body() dto: StudentSearchDto, @Req() req: any) {
+    return this.knowledgeBaseService.searchStudentDocuments(dto, req.user);
+  }
+
+  @ApiOperation({
+    summary: 'تحديد نطاق ملف ليظهر لطلاب القسم والسنة أو المقرر',
+  })
+  @Roles(Role.ADMIN)
+  @Patch('documents/:id/scope')
+  setDocumentScope(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.knowledgeBaseService.setDocumentScope(id, body, req.user);
   }
 }

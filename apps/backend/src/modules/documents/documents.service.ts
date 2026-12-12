@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service';
 import { CreateCourseDocumentDto } from './dto/documents.dto';
 import { Role } from '@prisma/client';
@@ -59,6 +63,18 @@ export class DocumentsService {
       throw new NotFoundException('المادة غير موجودة في مؤسستك');
     }
 
+    if (user.role === Role.FACULTY) {
+      const assignment = await this.prisma.facultyCourse.findFirst({
+        where: { courseId: dto.courseId, facultyId, institutionId },
+        select: { id: true },
+      });
+      if (!assignment) {
+        throw new ForbiddenException(
+          'غير مصرح لك برفع مستندات لمقرر لست مكلفاً بتدريسه',
+        );
+      }
+    }
+
     return this.prisma.courseDocument.create({
       data: {
         title: dto.title,
@@ -92,7 +108,10 @@ export class DocumentsService {
       throw new NotFoundException('المستند المستهدف غير موجود');
     }
 
-    if (user.role === Role.FACULTY && doc.facultyId !== (user.userId || user.sub)) {
+    if (
+      user.role === Role.FACULTY &&
+      doc.facultyId !== (user.userId || user.sub)
+    ) {
       throw new ForbiddenException('ليس لديك صلاحية حذف مستند رفعه دكتور آخر');
     }
 

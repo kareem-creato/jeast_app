@@ -17,7 +17,7 @@ class _InstitutionLoginScreenState
     extends ConsumerState<InstitutionLoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _institutionSlugController = TextEditingController(text: 'jeasr-demo');
+  final _institutionSlugController = TextEditingController();
 
   @override
   void dispose() {
@@ -168,7 +168,7 @@ class _InstitutionLoginScreenState
 
                   JeasrTextField(
                     label: 'معرف المؤسسة التعليمية (Slug)',
-                    hint: 'jeasr-demo',
+                    hint: 'معرف المؤسسة',
                     controller: _institutionSlugController,
                     prefixIcon: Icons.account_balance_outlined,
                   ),

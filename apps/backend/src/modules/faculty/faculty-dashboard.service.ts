@@ -1,19 +1,118 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service';
 import { Role } from '@prisma/client';
+import * as bcrypt from 'bcryptjs';
+import * as crypto from 'node:crypto';
+import { FacultyApplicationStatusDto } from './dto/faculty-application-status.dto';
+
+const DUMMY_APPLICATION_PASSWORD_HASH = bcrypt.hashSync(
+  crypto.randomBytes(32).toString('hex'),
+  12,
+);
 
 @Injectable()
 export class FacultyDashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async updateCourseFacultyPermissions(courseId: string, targetFacultyId: string, dto: any, user: any) {
+  async getOwnApplicationHistory(dto: FacultyApplicationStatusDto) {
+    const institution = await this.prisma.institution.findUnique({
+      where: { slug: dto.institutionSlug.trim() },
+      select: { id: true },
+    });
+    const accountCode = dto.accountCode.trim().toUpperCase();
+    const faculty = institution
+      ? await this.prisma.user.findFirst({
+          where: {
+            accountCode: { equals: accountCode, mode: 'insensitive' },
+            institutionId: institution.id,
+            role: Role.FACULTY,
+          },
+          select: {
+            id: true,
+            passwordHash: true,
+            status: true,
+            institutionId: true,
+          },
+        })
+      : null;
+    const passwordMatches = await bcrypt.compare(
+      dto.password,
+      faculty?.passwordHash ??
+        DUMMY_APPLICATION_PASSWORD_HASH,
+    );
+    if (!faculty || !passwordMatches) {
+      throw new UnauthorizedException('بيانات الحساب غير صحيحة');
+    }
+
+    const requests = await this.prisma.facultyJoinRequest.findMany({
+      where: { facultyId: faculty.id, institutionId: faculty.institutionId },
+      select: { id: true, status: true, createdAt: true, updatedAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const decisions = await this.prisma.institutionAuditLog.findMany({
+      where: {
+        institutionId: faculty.institutionId,
+        action: { in: ['FACULTY_APPROVED', 'FACULTY_REJECTED'] },
+        metadata: { path: ['targetFacultyId'], equals: faculty.id },
+      },
+      select: { action: true, createdAt: true, metadata: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const decisionByRequest = new Map<string, { at: Date; reason: string | null }>();
+    for (const decision of decisions) {
+      const metadata = decision.metadata as Record<string, unknown> | null;
+      const requestId = metadata?.joinRequestId;
+      if (typeof requestId !== 'string' || decisionByRequest.has(requestId)) continue;
+      decisionByRequest.set(requestId, {
+        at: decision.createdAt,
+        reason:
+          decision.action === 'FACULTY_REJECTED' &&
+          typeof metadata?.reason === 'string'
+            ? metadata.reason
+            : null,
+      });
+    }
+
+    const latest = requests[0];
+    return {
+      currentStatus: faculty.status,
+      canReapply:
+        faculty.status === 'INACTIVE' && latest?.status === 'REJECTED',
+      applications: requests.map((request) => {
+        const decision = decisionByRequest.get(request.id);
+        return {
+          id: request.id,
+          status: request.status,
+          submittedAt: request.createdAt,
+          decidedAt:
+            decision?.at ??
+            (request.status === 'PENDING' ? null : request.updatedAt),
+          rejectionReason: decision?.reason ?? null,
+        };
+      }),
+    };
+  }
+
+  async updateCourseFacultyPermissions(
+    courseId: string,
+    targetFacultyId: string,
+    dto: any,
+    user: any,
+  ) {
     const institutionId = user.institutionId;
     const facultyId = user.userId || user.sub;
     const leader = await this.prisma.facultyCourse.findFirst({
       where: { courseId, facultyId, institutionId, isCourseLead: true },
     });
     if (!leader) {
-      throw new ForbiddenException('إدارة صلاحيات فريق المقرر متاحة للدكتور المسؤول عن المادة فقط');
+      throw new ForbiddenException(
+        'إدارة صلاحيات فريق المقرر متاحة للدكتور المسؤول عن المادة فقط',
+      );
     }
     const target = await this.prisma.facultyCourse.findFirst({
       where: { courseId, facultyId: targetFacultyId, institutionId },
@@ -22,16 +121,26 @@ export class FacultyDashboardService {
       throw new NotFoundException('عضو هيئة التدريس غير مكلف بهذا المقرر');
     }
     if (target.isCourseLead || targetFacultyId === facultyId) {
-      throw new ForbiddenException('لا يمكن تغيير صلاحيات الدكتور المسؤول عن المقرر');
+      throw new ForbiddenException(
+        'لا يمكن تغيير صلاحيات الدكتور المسؤول عن المقرر',
+      );
     }
     const update: Record<string, boolean> = {};
-    for (const key of ['canViewStudentProgress', 'canManageAttendance', 'canCreateAssessments', 'canGradeSubmissions']) {
+    for (const key of [
+      'canViewStudentProgress',
+      'canManageAttendance',
+      'canCreateAssessments',
+      'canGradeSubmissions',
+    ]) {
       if (typeof dto[key] === 'boolean') update[key] = dto[key];
     }
     if (!Object.keys(update).length) {
       throw new ForbiddenException('لم يتم تحديد أي صلاحية لتحديثها');
     }
-    const updated = await this.prisma.facultyCourse.update({ where: { id: target.id }, data: update });
+    const updated = await this.prisma.facultyCourse.update({
+      where: { id: target.id },
+      data: update,
+    });
     return {
       success: true,
       facultyId: updated.facultyId,
@@ -75,7 +184,13 @@ export class FacultyDashboardService {
             code: true,
             department: { select: { name: true } },
             academicLevel: { select: { name: true } },
-            _count: { select: { enrollments: true, lectures: true, courseDocuments: true } },
+            _count: {
+              select: {
+                enrollments: true,
+                lectures: true,
+                courseDocuments: true,
+              },
+            },
           },
         },
       },
@@ -171,7 +286,14 @@ export class FacultyDashboardService {
             department: { select: { id: true, name: true, code: true } },
             academicLevel: { select: { id: true, name: true } },
             academicYear: { select: { id: true, name: true } },
-            _count: { select: { enrollments: true, lectures: true, courseDocuments: true, assessments: true } },
+            _count: {
+              select: {
+                enrollments: true,
+                lectures: true,
+                courseDocuments: true,
+                assessments: true,
+              },
+            },
           },
         },
       },
@@ -211,7 +333,9 @@ export class FacultyDashboardService {
         where: { courseId, facultyId, institutionId },
       });
       if (!facultyAssignment) {
-        throw new ForbiddenException('غير مصرح لك بالوصول لبيانات هذا المقرر لعدم تكليفك بتدريسه');
+        throw new ForbiddenException(
+          'غير مصرح لك بالوصول لبيانات هذا المقرر لعدم تكليفك بتدريسه',
+        );
       }
     }
 
@@ -231,7 +355,13 @@ export class FacultyDashboardService {
         enrollments: {
           include: {
             student: {
-              select: { id: true, name: true, email: true, status: true, avatarUrl: true },
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                status: true,
+                avatarUrl: true,
+              },
             },
           },
         },
@@ -256,22 +386,47 @@ export class FacultyDashboardService {
     }
 
     const completedLectures = await this.prisma.lecture.findMany({
-      where: { courseId, institutionId, endTime: { lt: new Date() }, status: { not: 'CANCELLED' } },
+      where: {
+        courseId,
+        institutionId,
+        endTime: { lt: new Date() },
+        status: { not: 'CANCELLED' },
+      },
       select: { id: true },
     });
     const completedLectureIds = completedLectures.map((lecture) => lecture.id);
-    const studentIds = course.enrollments.map((enrollment) => enrollment.student.id);
+    const studentIds = course.enrollments.map(
+      (enrollment) => enrollment.student.id,
+    );
     const [attendanceRecords, submissions] = await Promise.all([
       completedLectureIds.length && studentIds.length
         ? this.prisma.attendanceRecord.findMany({
-            where: { courseId, institutionId, lectureId: { in: completedLectureIds }, studentId: { in: studentIds } },
+            where: {
+              courseId,
+              institutionId,
+              lectureId: { in: completedLectureIds },
+              studentId: { in: studentIds },
+            },
             select: { studentId: true, lectureId: true, status: true },
           })
         : Promise.resolve([]),
       course.assessments.length && studentIds.length
         ? this.prisma.submission.findMany({
-            where: { institutionId, assessmentId: { in: course.assessments.map((assessment) => assessment.id) }, studentId: { in: studentIds } },
-            select: { id: true, assessmentId: true, studentId: true, status: true, score: true, submittedAt: true },
+            where: {
+              institutionId,
+              assessmentId: {
+                in: course.assessments.map((assessment) => assessment.id),
+              },
+              studentId: { in: studentIds },
+            },
+            select: {
+              id: true,
+              assessmentId: true,
+              studentId: true,
+              status: true,
+              score: true,
+              submittedAt: true,
+            },
           })
         : Promise.resolve([]),
     ]);
@@ -279,24 +434,41 @@ export class FacultyDashboardService {
     const attendanceByStudent = new Map<string, Map<string, string>>();
     for (const record of attendanceRecords) {
       if (!record.lectureId) continue;
-      const studentAttendance = attendanceByStudent.get(record.studentId) ?? new Map<string, string>();
+      const studentAttendance =
+        attendanceByStudent.get(record.studentId) ?? new Map<string, string>();
       studentAttendance.set(record.lectureId, record.status);
       attendanceByStudent.set(record.studentId, studentAttendance);
     }
     const submissionByStudentAndAssessment = new Map<string, any>(
-      submissions.map((submission) => [`${submission.studentId}:${submission.assessmentId}`, submission] as const),
+      submissions.map(
+        (submission) =>
+          [
+            `${submission.studentId}:${submission.assessmentId}`,
+            submission,
+          ] as const,
+      ),
     );
     const now = new Date();
     const students = course.enrollments.map((enrollment) => {
       const student = enrollment.student;
-      const studentAttendance = attendanceByStudent.get(student.id) ?? new Map<string, string>();
-      const presentCount = completedLectureIds.filter((id) => studentAttendance.get(id) === 'PRESENT').length;
-      const lateCount = completedLectureIds.filter((id) => studentAttendance.get(id) === 'LATE').length;
+      const studentAttendance =
+        attendanceByStudent.get(student.id) ?? new Map<string, string>();
+      const presentCount = completedLectureIds.filter(
+        (id) => studentAttendance.get(id) === 'PRESENT',
+      ).length;
+      const lateCount = completedLectureIds.filter(
+        (id) => studentAttendance.get(id) === 'LATE',
+      ).length;
       const attendanceRate = completedLectureIds.length
-        ? Math.round(((presentCount + lateCount * 0.5) / completedLectureIds.length) * 100)
+        ? Math.round(
+            ((presentCount + lateCount * 0.5) / completedLectureIds.length) *
+              100,
+          )
         : null;
       const studentAssignments = course.assessments.map((assessment) => {
-        const submission: any = submissionByStudentAndAssessment.get(`${student.id}:${assessment.id}`);
+        const submission: any = submissionByStudentAndAssessment.get(
+          `${student.id}:${assessment.id}`,
+        );
         const overdue = new Date(assessment.dueDate) < now;
         return {
           id: assessment.id,
@@ -316,12 +488,18 @@ export class FacultyDashboardService {
           completedLecturesCount: completedLectureIds.length,
         },
         assignments: studentAssignments,
-        assignmentsSubmittedCount: studentAssignments.filter((assignment) => ['SUBMITTED', 'LATE', 'GRADED'].includes(assignment.status)).length,
-        assignmentsMissingCount: studentAssignments.filter((assignment) => assignment.status === 'MISSING').length,
+        assignmentsSubmittedCount: studentAssignments.filter((assignment) =>
+          ['SUBMITTED', 'LATE', 'GRADED'].includes(assignment.status),
+        ).length,
+        assignmentsMissingCount: studentAssignments.filter(
+          (assignment) => assignment.status === 'MISSING',
+        ).length,
       };
     });
 
-    const assignedDoctors = course.facultyCourses.map((fc) => fc.faculty.name).join('، ');
+    const assignedDoctors = course.facultyCourses
+      .map((fc) => fc.faculty.name)
+      .join('، ');
 
     return {
       id: course.id,
@@ -331,7 +509,8 @@ export class FacultyDashboardService {
       departmentName: course.department?.name || 'عام',
       academicLevelName: course.academicLevel?.name || 'عام',
       academicYearName: course.academicYear?.name || 'غير محدد',
-      assignedDoctors: assignedDoctors.length > 0 ? assignedDoctors : 'عضو هيئة تدريس',
+      assignedDoctors:
+        assignedDoctors.length > 0 ? assignedDoctors : 'عضو هيئة تدريس',
       assignedFaculty: course.facultyCourses.map((fc) => ({
         id: fc.faculty.id,
         name: fc.faculty.name,
@@ -345,18 +524,37 @@ export class FacultyDashboardService {
           canGradeSubmissions: fc.isCourseLead || fc.canGradeSubmissions,
         },
       })),
-      myCourseRole: user.role === Role.FACULTY ? {
-        isCourseLead: facultyAssignment.isCourseLead,
-        permissions: {
-          canViewStudentProgress: facultyAssignment.isCourseLead || facultyAssignment.canViewStudentProgress,
-          canManageAttendance: facultyAssignment.isCourseLead || facultyAssignment.canManageAttendance,
-          canCreateAssessments: facultyAssignment.isCourseLead || facultyAssignment.canCreateAssessments,
-          canGradeSubmissions: facultyAssignment.isCourseLead || facultyAssignment.canGradeSubmissions,
-        },
-      } : null,
+      myCourseRole:
+        user.role === Role.FACULTY
+          ? {
+              isCourseLead: facultyAssignment.isCourseLead,
+              permissions: {
+                canViewStudentProgress:
+                  facultyAssignment.isCourseLead ||
+                  facultyAssignment.canViewStudentProgress,
+                canManageAttendance:
+                  facultyAssignment.isCourseLead ||
+                  facultyAssignment.canManageAttendance,
+                canCreateAssessments:
+                  facultyAssignment.isCourseLead ||
+                  facultyAssignment.canCreateAssessments,
+                canGradeSubmissions:
+                  facultyAssignment.isCourseLead ||
+                  facultyAssignment.canGradeSubmissions,
+              },
+            }
+          : null,
       studentsCount: course.enrollments.length,
-      students: user.role === Role.ADMIN || facultyAssignment?.isCourseLead || facultyAssignment?.canViewStudentProgress ? students : [],
-      studentsProgressRestricted: user.role === Role.FACULTY && !facultyAssignment?.isCourseLead && !facultyAssignment?.canViewStudentProgress,
+      students:
+        user.role === Role.ADMIN ||
+        facultyAssignment?.isCourseLead ||
+        facultyAssignment?.canViewStudentProgress
+          ? students
+          : [],
+      studentsProgressRestricted:
+        user.role === Role.FACULTY &&
+        !facultyAssignment?.isCourseLead &&
+        !facultyAssignment?.canViewStudentProgress,
       lectures: course.lectures.map((lec) => ({
         id: lec.id,
         title: lec.title,

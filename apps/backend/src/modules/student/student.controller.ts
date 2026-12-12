@@ -11,10 +11,13 @@ import { Role } from '@prisma/client';
 export class StudentController {
   constructor(private studentService: StudentService) {}
 
-  @ApiOperation({ summary: 'جلب حالة الطالب: نسب الحضور الإجمالية والمواد، الدرجات، والتقييمات المتبقية' })
+  @ApiOperation({
+    summary:
+      'جلب حالة الطالب: نسب الحضور الإجمالية والمواد، الدرجات، والتقييمات المتبقية',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.STUDENT, Role.FACULTY, Role.ADMIN)
+  @Roles(Role.STUDENT)
   @Get('status')
   async getStudentStatus(@Req() req: any) {
     const user = req.user;

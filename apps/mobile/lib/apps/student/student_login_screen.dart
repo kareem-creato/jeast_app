@@ -16,7 +16,7 @@ class StudentLoginScreen extends ConsumerStatefulWidget {
 class _StudentLoginScreenState extends ConsumerState<StudentLoginScreen> {
   final _accountCodeController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _institutionSlugController = TextEditingController(text: 'jeasr-demo');
+  final _institutionSlugController = TextEditingController();
 
   @override
   void dispose() {
@@ -168,7 +168,7 @@ class _StudentLoginScreenState extends ConsumerState<StudentLoginScreen> {
 
                   JeasrTextField(
                     label: 'معرف المؤسسة التعليمية (Slug)',
-                    hint: 'jeasr-demo',
+                    hint: 'معرف المؤسسة',
                     controller: _institutionSlugController,
                     prefixIcon: Icons.account_balance_outlined,
                   ),

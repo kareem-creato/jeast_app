@@ -12,7 +12,10 @@ import {
 } from 'class-validator';
 
 export class CreateFacultyAccountDto {
-  @ApiPropertyOptional({ example: 'ahmed.mahmoud', description: 'يُولّد تلقائياً عند إغفاله' })
+  @ApiPropertyOptional({
+    example: 'ahmed.mahmoud',
+    description: 'يُولّد تلقائياً عند إغفاله',
+  })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
@@ -35,11 +38,15 @@ export class CreateFacultyAccountDto {
   @ApiProperty({ example: 'StrongPassword123!' })
   @IsString()
   @Matches(PASSWORD_POLICY_REGEX, {
-    message: 'كلمة المرور يجب أن تكون 12 خانة على الأقل وتحتوي أحرفاً كبيرة وصغيرة ورقماً ورمزاً',
+    message:
+      'كلمة المرور يجب أن تكون 12 خانة على الأقل وتحتوي أحرفاً كبيرة وصغيرة ورقماً ورمزاً',
   })
   password: string;
 
-  @ApiProperty({ example: 'أستاذ مساعد', description: 'نص قابل للتوسعة للألقاب الأكاديمية' })
+  @ApiProperty({
+    example: 'أستاذ مساعد',
+    description: 'نص قابل للتوسعة للألقاب الأكاديمية',
+  })
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
@@ -50,14 +57,20 @@ export class CreateFacultyAccountDto {
   @IsBoolean()
   confirmDuplicate?: boolean;
 
-  @ApiPropertyOptional({ default: false, description: 'تأكيد إنشاء الحساب رغم تكرار البريد الشخصي' })
+  @ApiPropertyOptional({
+    default: false,
+    description: 'تأكيد إنشاء الحساب رغم تكرار البريد الشخصي',
+  })
   @IsOptional()
   @IsBoolean()
   confirmDuplicateEmail?: boolean;
 }
 
 export class CreateStudentAccountDto {
-  @ApiPropertyOptional({ example: 'khaled.abdullah', description: 'يُولّد تلقائياً عند إغفاله' })
+  @ApiPropertyOptional({
+    example: 'khaled.abdullah',
+    description: 'يُولّد تلقائياً عند إغفاله',
+  })
   @IsOptional()
   @IsString()
   @IsNotEmpty()
@@ -80,7 +93,8 @@ export class CreateStudentAccountDto {
   @ApiProperty({ example: 'StrongPassword123!' })
   @IsString()
   @Matches(PASSWORD_POLICY_REGEX, {
-    message: 'كلمة المرور يجب أن تكون 12 خانة على الأقل وتحتوي أحرفاً كبيرة وصغيرة ورقماً ورمزاً',
+    message:
+      'كلمة المرور يجب أن تكون 12 خانة على الأقل وتحتوي أحرفاً كبيرة وصغيرة ورقماً ورمزاً',
   })
   password: string;
 
@@ -101,7 +115,10 @@ export class CreateStudentAccountDto {
   @IsBoolean()
   confirmDuplicate?: boolean;
 
-  @ApiPropertyOptional({ default: false, description: 'تأكيد إنشاء الحساب رغم تكرار البريد الشخصي' })
+  @ApiPropertyOptional({
+    default: false,
+    description: 'تأكيد إنشاء الحساب رغم تكرار البريد الشخصي',
+  })
   @IsOptional()
   @IsBoolean()
   confirmDuplicateEmail?: boolean;

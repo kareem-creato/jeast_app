@@ -1,4 +1,13 @@
-import { Controller, Get, Post, Delete, Param, Body, UseGuards, Req } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Delete,
+  Param,
+  Body,
+  UseGuards,
+  Req,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { DocumentsService } from './documents.service';
 import { CreateCourseDocumentDto } from './dto/documents.dto';
@@ -12,24 +21,37 @@ import { Role } from '@prisma/client';
 export class DocumentsController {
   constructor(private readonly documentsService: DocumentsService) {}
 
-  @ApiOperation({ summary: 'عرض المستندات والمقررات الدراسية الخاصة بمادة محددة' })
+  @ApiOperation({
+    summary: 'عرض المستندات والمقررات الدراسية الخاصة بمادة محددة',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @Get('courses/:courseId')
-  async getCourseDocuments(@Param('courseId') courseId: string, @Req() req: any) {
+  async getCourseDocuments(
+    @Param('courseId') courseId: string,
+    @Req() req: any,
+  ) {
     return this.documentsService.getCourseDocuments(courseId, req.user);
   }
 
-  @ApiOperation({ summary: 'رفع/ربط مقرر دراسي أو مستند تعليمي بمادة دراسية (Faculty / Admin)' })
+  @ApiOperation({
+    summary:
+      'رفع/ربط مقرر دراسي أو مستند تعليمي بمادة دراسية (Faculty / Admin)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.FACULTY, Role.ADMIN)
   @Post()
-  async createCourseDocument(@Body() dto: CreateCourseDocumentDto, @Req() req: any) {
+  async createCourseDocument(
+    @Body() dto: CreateCourseDocumentDto,
+    @Req() req: any,
+  ) {
     return this.documentsService.createCourseDocument(dto, req.user);
   }
 
-  @ApiOperation({ summary: 'حذف مقرر دراسي أو مستند تعلييمي (Faculty / Admin)' })
+  @ApiOperation({
+    summary: 'حذف مقرر دراسي أو مستند تعلييمي (Faculty / Admin)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.FACULTY, Role.ADMIN)

@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,13 +8,18 @@ import '../../core/network/api_client.dart';
 import '../../features/auth/providers/auth_provider.dart';
 
 class FacultyRegistrationScreen extends ConsumerStatefulWidget {
-  const FacultyRegistrationScreen({super.key});
+  const FacultyRegistrationScreen({super.key, this.reapplyMode = false});
+
+  final bool reapplyMode;
 
   @override
   ConsumerState<FacultyRegistrationScreen> createState() => _FacultyRegistrationScreenState();
 }
 
 class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationScreen> {
+  late bool _reapplyMode = widget.reapplyMode;
+  final String _idempotencyKey = _newIdempotencyKey();
+  final _accountCodeController = TextEditingController();
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -38,6 +44,7 @@ class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationS
 
   @override
   void dispose() {
+    _accountCodeController.dispose();
     _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
@@ -69,12 +76,17 @@ class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationS
     setState(() => _isLoadingMetaData = true);
     try {
       final client = ref.read(apiClientProvider);
-      final depts = await client.get('/departments', requiresAuth: false);
-      final levels = await client.get('/academic-levels', requiresAuth: false);
+      final data = await client.get(
+        '/auth/registration-metadata/$_selectedSlug',
+        requiresAuth: false,
+      );
+      final payload = data is Map ? data : <String, dynamic>{};
+      final depts = payload['departments'] as List? ?? [];
+      final levels = payload['academicLevels'] as List? ?? [];
 
       setState(() {
-        _departments = depts is List ? depts : [];
-        _academicLevels = levels is List ? levels : [];
+        _departments = depts;
+        _academicLevels = levels;
         _selectedDepartmentIds.clear();
         _selectedAcademicLevelIds.clear();
       });
@@ -89,18 +101,33 @@ class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationS
     final email = _emailController.text.trim();
     final password = _passwordController.text.trim();
 
-    if (name.isEmpty || email.isEmpty || password.isEmpty || _selectedSlug == null) {
+    if (password.isEmpty ||
+        _selectedSlug == null ||
+        (_reapplyMode
+            ? _accountCodeController.text.trim().isEmpty
+            : name.isEmpty || email.isEmpty)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('يرجى اختيار المؤسسة وتعبئة البيانات الأساسية')),
       );
       return;
     }
 
-    final success = await ref.read(authProvider.notifier).registerFaculty(
+    final notifier = ref.read(authProvider.notifier);
+    final success = _reapplyMode
+        ? await notifier.reapplyFaculty(
+          institutionSlug: _selectedSlug!,
+          accountCode: _accountCodeController.text.trim(),
+          password: password,
+          idempotencyKey: _idempotencyKey,
+          requestedDepartmentIds: _selectedDepartmentIds.toList(),
+          requestedAcademicLevelIds: _selectedAcademicLevelIds.toList(),
+        )
+        : await notifier.registerFaculty(
           institutionSlug: _selectedSlug!,
           name: name,
           email: email,
           password: password,
+          idempotencyKey: _idempotencyKey,
           requestedDepartmentIds: _selectedDepartmentIds.toList(),
           requestedAcademicLevelIds: _selectedAcademicLevelIds.toList(),
         );
@@ -110,6 +137,15 @@ class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationS
         _registrationSubmitted = true;
       });
     }
+  }
+
+  static String _newIdempotencyKey() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((value) => value.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 
   @override
@@ -161,6 +197,17 @@ class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationS
                 ],
                 const SizedBox(height: 24),
                 JeasrButton(
+                  label: 'عرض حالة الطلب وسجل المراجعة',
+                  onPressed: () => context.go(
+                    '/faculty-application-status',
+                    extra: {
+                      'institutionSlug': _selectedSlug,
+                      'accountCode': authState.accountCode,
+                    },
+                  ),
+                ),
+                const SizedBox(height: 10),
+                JeasrButton(
                   label: 'العودة لصفحة تسجيل الدخول',
                   onPressed: () => context.go('/faculty-login'),
                 ),
@@ -210,7 +257,9 @@ class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationS
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'تسجيل طلب انضمام عضو هيئة التدريس',
+                  _reapplyMode
+                      ? 'إعادة تقديم طلب عضو هيئة التدريس'
+                      : 'تسجيل طلب انضمام عضو هيئة التدريس',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: titleColor),
                 ),
@@ -263,19 +312,28 @@ class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationS
                 ),
                 const SizedBox(height: 16),
 
-                JeasrTextField(
-                  label: 'الاسم الكامل مع اللقب العلمي',
-                  hint: 'د. أحمد محمود',
-                  controller: _nameController,
-                  prefixIcon: Icons.person_outline,
-                ),
-                const SizedBox(height: 14),
-                JeasrTextField(
-                  label: 'البريد الإلكتروني الأكاديمي',
-                  hint: 'faculty@institution.edu',
-                  controller: _emailController,
-                  prefixIcon: Icons.email_outlined,
-                ),
+                if (_reapplyMode)
+                  JeasrTextField(
+                    label: 'كود عضو هيئة التدريس',
+                    hint: 'A1b2C3d4E5',
+                    controller: _accountCodeController,
+                    prefixIcon: Icons.badge_outlined,
+                  )
+                else ...[
+                  JeasrTextField(
+                    label: 'الاسم الكامل مع اللقب العلمي',
+                    hint: 'د. أحمد محمود',
+                    controller: _nameController,
+                    prefixIcon: Icons.person_outline,
+                  ),
+                  const SizedBox(height: 14),
+                  JeasrTextField(
+                    label: 'البريد الإلكتروني الأكاديمي',
+                    hint: 'faculty@institution.edu',
+                    controller: _emailController,
+                    prefixIcon: Icons.email_outlined,
+                  ),
+                ],
                 const SizedBox(height: 14),
                 JeasrTextField(
                   label: 'كلمة المرور',
@@ -338,9 +396,19 @@ class _FacultyRegistrationScreenState extends ConsumerState<FacultyRegistrationS
                 ],
 
                 JeasrButton(
-                  label: 'تقديم طلب الانضمام للمؤسسة',
+                  label: _reapplyMode
+                      ? 'إعادة تقديم الطلب'
+                      : 'تقديم طلب الانضمام للمؤسسة',
                   onPressed: _handleRegister,
                   isLoading: authState.isLoading || _isLoadingMetaData,
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _reapplyMode = !_reapplyMode),
+                  child: Text(
+                    _reapplyMode
+                        ? 'تسجيل طلب جديد'
+                        : 'إعادة التقديم باستخدام الحساب نفسه',
+                  ),
                 ),
               ],
             ),

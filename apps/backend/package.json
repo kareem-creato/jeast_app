@@ -6,6 +6,7 @@
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
+    "postinstall": "prisma generate",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
@@ -19,6 +20,7 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "migrate:account-codes:dry-run": "node -r ts-node/register scripts/migrate-account-codes.ts --dry-run",
     "migrate:account-codes": "node -r ts-node/register scripts/migrate-account-codes.ts",
+    "maintenance:normalize-knowledge-chunks": "node -r ts-node/register scripts/normalize-knowledge-chunks.ts",
     "maintenance:prune-login-events": "node -r ts-node/register scripts/prune-login-events.ts",
     "maintenance:prune-credential-email-jobs": "node -r ts-node/register scripts/prune-credential-email-jobs.ts",
     "load:auth-login": "npm run build && node scripts/load-auth-login.js",

@@ -54,7 +54,7 @@ class _AdminCourseManagementScreenState
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = sanitizeApiError(e);
         });
       }
     } finally {
@@ -251,7 +251,7 @@ class _AdminCourseManagementScreenState
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text(e.toString()),
+                        content: Text(sanitizeApiError(e)),
                         backgroundColor: Colors.red,
                       ),
                     );
@@ -328,7 +328,7 @@ class _AdminCourseManagementScreenState
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+          SnackBar(content: Text(sanitizeApiError(e)), backgroundColor: Colors.red),
         );
       }
     }
@@ -369,7 +369,7 @@ class _AdminCourseManagementScreenState
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text(e.toString()),
+                      content: Text(sanitizeApiError(e)),
                       backgroundColor: Colors.red,
                     ),
                   );

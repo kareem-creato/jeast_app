@@ -78,7 +78,11 @@ describe('AiAssistantService privacy and selected PDF sources', () => {
     );
     knowledgeBase.searchSemantic.mockResolvedValue({ results: [] });
     knowledgeBase.getChunkSource.mockResolvedValue(source);
-    service = new AiAssistantService(prisma as any, knowledgeBase as any, quotaService as any);
+    service = new AiAssistantService(
+      prisma as any,
+      knowledgeBase as any,
+      quotaService as any,
+    );
   });
 
   it('answers from a validated selected source even when lexical retrieval finds no additional chunks', async () => {
@@ -155,10 +159,24 @@ describe('AiAssistantService privacy and selected PDF sources', () => {
   });
 
   it('enforces the database quota before contacting the model', async () => {
-    quotaService.reserve.mockRejectedValue({ status: HttpStatus.TOO_MANY_REQUESTS });
-    await expect(service.askQuestion({ question: 'When does the library close?', sourceChunkId: source.chunkId }, user))
-      .rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
-    expect(quotaService.reserve).toHaveBeenCalledWith(user.institutionId, user.userId, user.role, 'test/assistant-model');
+    quotaService.reserve.mockRejectedValue({
+      status: HttpStatus.TOO_MANY_REQUESTS,
+    });
+    await expect(
+      service.askQuestion(
+        {
+          question: 'When does the library close?',
+          sourceChunkId: source.chunkId,
+        },
+        user,
+      ),
+    ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
+    expect(quotaService.reserve).toHaveBeenCalledWith(
+      user.institutionId,
+      user.userId,
+      user.role,
+      'test/assistant-model',
+    );
     expect(prisma.chatMessage.create).not.toHaveBeenCalled();
     expect(callOmniRouteChatCompletion).not.toHaveBeenCalled();
   });

@@ -142,139 +142,16 @@ class StudentStatusModel {
     var assessList = json['pendingAssessments'] as List? ?? [];
 
     return StudentStatusModel(
-      studentName: json['studentName'] ?? 'طالب تجريبي',
-      studentEmail: json['studentEmail'] ?? 'student@jeasr.edu',
-      totalAttendancePercentage: json['totalAttendancePercentage'] ?? 90,
-      totalCoursesCount: json['totalCoursesCount'] ?? 4,
-      overallGpa: (json['overallGpa'] as num?)?.toDouble() ?? 3.8,
+      studentName: (json['studentName'] ?? '').toString(),
+      studentEmail: (json['studentEmail'] ?? '').toString(),
+      totalAttendancePercentage:
+          (json['totalAttendancePercentage'] as num?)?.toInt() ?? 0,
+      totalCoursesCount: (json['totalCoursesCount'] as num?)?.toInt() ?? 0,
+      overallGpa: (json['overallGpa'] as num?)?.toDouble() ?? 0,
       attendances: attList.map((a) => CourseAttendanceModel.fromJson(a)).toList(),
       grades: gradeList.map((g) => CourseGradeModel.fromJson(g)).toList(),
       pendingAssessments: assessList.map((p) => PendingAssessmentModel.fromJson(p)).toList(),
     );
   }
 
-  factory StudentStatusModel.demo() {
-    return StudentStatusModel(
-      studentName: 'أحمد محمود',
-      studentEmail: 'ahmed@jeasr.edu',
-      totalAttendancePercentage: 94,
-      totalCoursesCount: 4,
-      overallGpa: 3.85,
-      attendances: [
-        CourseAttendanceModel(
-          courseId: 'c1',
-          courseName: 'برمجة النظم المتقدمة',
-          courseCode: 'CS301',
-          totalSessions: 14,
-          presentCount: 13,
-          absentCount: 1,
-          lateCount: 0,
-          attendancePercentage: 93,
-        ),
-        CourseAttendanceModel(
-          courseId: 'c2',
-          courseName: 'قواعد البيانات والـ Multi-Tenancy',
-          courseCode: 'CS302',
-          totalSessions: 12,
-          presentCount: 12,
-          absentCount: 0,
-          lateCount: 0,
-          attendancePercentage: 100,
-        ),
-        CourseAttendanceModel(
-          courseId: 'c3',
-          courseName: 'الذكاء الاصطناعي وتعلم الآلة',
-          courseCode: 'AI401',
-          totalSessions: 10,
-          presentCount: 9,
-          absentCount: 1,
-          lateCount: 0,
-          attendancePercentage: 90,
-        ),
-        CourseAttendanceModel(
-          courseId: 'c4',
-          courseName: 'شبكات الحاسب والأمن السيبراني',
-          courseCode: 'NET202',
-          totalSessions: 12,
-          presentCount: 11,
-          absentCount: 1,
-          lateCount: 0,
-          attendancePercentage: 92,
-        ),
-      ],
-      grades: [
-        CourseGradeModel(
-          courseId: 'c1',
-          courseName: 'برمجة النظم المتقدمة',
-          courseCode: 'CS301',
-          averageScore: 93,
-          letterGrade: 'A',
-          gradeItems: [
-            GradeItemModel(title: 'الاختبار النصفي (Midterm)', score: 28, maxScore: 30, percentage: 93),
-            GradeItemModel(title: 'المشروع العملي (Flutter App)', score: 19, maxScore: 20, percentage: 95),
-            GradeItemModel(title: 'الواجبات والأنشطة', score: 9.5, maxScore: 10, percentage: 95),
-          ],
-        ),
-        CourseGradeModel(
-          courseId: 'c2',
-          courseName: 'قواعد البيانات والـ Multi-Tenancy',
-          courseCode: 'CS302',
-          averageScore: 97,
-          letterGrade: 'A+',
-          gradeItems: [
-            GradeItemModel(title: 'الاختبار النصفي', score: 29.5, maxScore: 30, percentage: 98),
-            GradeItemModel(title: 'مشروع Prisma Extension', score: 20, maxScore: 20, percentage: 100),
-          ],
-        ),
-        CourseGradeModel(
-          courseId: 'c3',
-          courseName: 'الذكاء الاصطناعي وتعلم الآلة',
-          courseCode: 'AI401',
-          averageScore: 89,
-          letterGrade: 'B+',
-          gradeItems: [
-            GradeItemModel(title: 'اختبار النماذج والـ Vector', score: 26, maxScore: 30, percentage: 87),
-            GradeItemModel(title: 'تطبيق خوارزميات pgvector', score: 18.5, maxScore: 20, percentage: 92),
-          ],
-        ),
-        CourseGradeModel(
-          courseId: 'c4',
-          courseName: 'شبكات الحاسب والأمن السيبراني',
-          courseCode: 'NET202',
-          averageScore: 86,
-          letterGrade: 'B+',
-          gradeItems: [
-            GradeItemModel(title: 'الجانب العملي والـ Labs', score: 17, maxScore: 20, percentage: 85),
-            GradeItemModel(title: 'الاختبار النصفي', score: 25.5, maxScore: 30, percentage: 85),
-          ],
-        ),
-      ],
-      pendingAssessments: [
-        PendingAssessmentModel(
-          id: 'a1',
-          courseName: 'برمجة النظم المتقدمة (CS301)',
-          title: 'تسليم شاشة حالة الطالب المتجاوبة مع Riverpod',
-          dueDate: '2026-08-18',
-          daysRemaining: 5,
-          isSubmitted: false,
-        ),
-        PendingAssessmentModel(
-          id: 'a2',
-          courseName: 'الذكاء الاصطناعي (AI401)',
-          title: 'تطبيق نماذج البحث المتجهي في NestJS',
-          dueDate: '2026-08-21',
-          daysRemaining: 8,
-          isSubmitted: false,
-        ),
-        PendingAssessmentModel(
-          id: 'a3',
-          courseName: 'قواعد البيانات (CS302)',
-          title: 'تقرير عزل البيانات والـ Security Tests',
-          dueDate: '2026-08-24',
-          daysRemaining: 11,
-          isSubmitted: false,
-        ),
-      ],
-    );
-  }
 }

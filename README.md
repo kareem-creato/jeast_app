@@ -6,8 +6,8 @@
 ![Prisma](https://img.shields.io/badge/ORM-Prisma_v6.4.0-2D3748?style=for-the-badge&logo=prisma)
 ![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL_16_+_pgvector-4169E1?style=for-the-badge&logo=postgresql)
 ![Flutter](https://img.shields.io/badge/Frontend-Flutter_v3.41.7_·_Dart_v3.11.5-02569B?style=for-the-badge&logo=flutter)
-![AI Model](https://img.shields.io/badge/AI_Engine-google%2Fgemini--2.5--flash--lite-7C3AED?style=for-the-badge)
-![Security Tests](https://img.shields.io/badge/Tests-51%2F51_Jest_Passed_·_33%2F33_Flutter_Passed-10B981?style=for-the-badge)
+![AI Model](https://img.shields.io/badge/AI_Engine-OmniRoute_exact_env_model_IDs-7C3AED?style=for-the-badge)
+![Verification](https://img.shields.io/badge/Verification-2026--11--29_logs-10B981?style=for-the-badge)
 
 ---
 
@@ -18,7 +18,7 @@
 
 Unlike traditional learning management systems (LMS) that function merely as content repositories, JEASR operates as an **active academic intelligence layer**:
 - For **Institution Administrators**: It provides institutional governance, department/level management, automated lecture conflict resolution, faculty onboarding approvals, multi-tenant cohort analytics, and one-click PDF status reports.
-- For **Faculty Members**: It provides an instructional cockpit featuring weekly timetable schedules, course syllabi, lecture lifecycle controls, assignment grading, verifiable attendance tracking (dynamic QR, short-lived OTP, and campus Wi-Fi validation), and course document repositories.
+- For **Faculty Members**: It provides an instructional cockpit featuring weekly timetable schedules, course syllabi, lecture lifecycle controls, assignment grading, verifiable attendance tracking (dynamic QR and short-lived OTP; campus Wi-Fi SSID is a non-proof hint only), and course document repositories.
 - For **Students**: It provides an individualized academic hub featuring real-time academic progress tracking, course enrollment, dynamic lecture check-in, an institutional RAG-powered knowledge search, and the proprietary **Individual Learning Identity** engine using its separately configured OmniRoute model.
 
 ### 1.2 System Architecture Overview
@@ -62,7 +62,7 @@ graph TD
     subgraph External_Layer ["External Cloud Services"]
         OmniRouteGW["OmniRoute AI Gateway<br/>(https://ai-gateway.jeasr.internal/v1)"]
         OmniRouteModel["Three per-job model IDs<br/>(Required environment configuration)"]
-        SmtpServer["SMTP Mailer<br/>(Nodemailer OTP Relay)"]
+        ResendServer["Resend<br/>(send-only transactional email; no SMTP fallback)"]
         GoogleOAuth["Google Identity Services<br/>(OAuth Token Verification)"]
     end
 
@@ -92,9 +92,9 @@ graph TD
     PrismaClient --> PostgresDB
     PrismaClient --> PgVectorExt
 
-    AIMod --> OmniRouteGW --> GeminiModel
+    AIMod --> OmniRouteGW --> OmniRouteModel
     ReportMod --> OmniRouteGW
-    AuthMod --> SmtpServer
+    AuthMod --> ResendServer
     AuthMod --> GoogleOAuth
 ```
 
@@ -120,9 +120,9 @@ JEASR is architected for higher education environments:
 | **Executive Analytics** | One-Click Cohort Status Report (Feature 7) with instant PDF compilation and localized Arabic RTL rendering. | Deans & Quality Assurance |
 
 ### 2.3 Non-Functional Requirements (NFR)
-- **Multi-Tenancy**: 100% data segregation between universities sharing the same hardware instance.
-- **Security & Privacy**: Zero plaintext credential storage; student AI interactions are cryptographically inaccessible to faculty or institution staff.
-- **High Availability & Determinism**: AI gateway failures degrade gracefully to database-authoritative statistics without hallucinated predictions or unauthorized model fallbacks.
+- **Multi-Tenancy**: Tenant-scoped data segregation is enforced in JWT context, guards, and Prisma query extension; production isolation still requires runtime/database verification.
+- **Security & Privacy**: No plaintext credential storage. Faculty and institution staff cannot access private student AI chat transcripts; tenant-scoped administrative student records and audited learning-identity analyses are explicitly allowed where declared in the role matrix.
+- **High Availability & Determinism**: No AI model fallback is permitted. Feature 7 degrades to database-authoritative statistics with `isAvailable:false`; the Feature 8 degradation contract is pending implementation in protected source and must not be claimed as complete.
 - **Localization**: Native Arabic Right-to-Left (RTL) interface with contextual typography and English dual-locale support.
 
 ---
@@ -168,7 +168,7 @@ JEASR is organized as a unified, single-repository monorepo containing two prima
 | **Password Hashing**| `bcryptjs` | `^3.0.3` | `apps/backend/package.json` |
 | **JWT Library** | `@nestjs/jwt` / `passport-jwt` | `^11.0.2` / `^4.0.1` | `apps/backend/package.json` |
 | **Input Validation** | `class-validator` / `class-transformer` | `^0.15.1` / `^0.5.1` | `apps/backend/package.json` |
-| **Email Protocol** | `nodemailer` | `^9.0.6` | `apps/backend/package.json` |
+| **Email Provider** | Resend HTTPS API (native `fetch`) | Send-only | `resend-email.adapter.ts` / `.env.example` |
 | **Google Auth API** | `google-auth-library` | `^11.0.2` | `apps/backend/package.json` |
 | **Reactive Streams** | `rxjs` | `^7.8.1` | `apps/backend/package.json` |
 | **AI Gateway** | OmniRoute Internal Gateway | Custom HTTP | `ai.service.ts` & `learning-identity.service.ts` |
@@ -384,7 +384,7 @@ enum JoinRequestStatus {
 | **Self-Registration (Faculty)** | Denied | Allowed | Denied | Public / `POST /auth/register/faculty` (`PENDING_APPROVAL`) |
 | **Self-Registration (Institution)** | Denied | Denied | Allowed | Public / `POST /auth/register/institution` |
 | **View Student Academic Status & GPA** | Self Only | Denied | Read-Only | `JwtAuthGuard`, `RolesGuard` |
-| **Generate Learning Identity (Feature 8)** | Self Only | Denied | Denied | `JwtAuthGuard`, `RolesGuard` (`STUDENT` only) |
+| **Generate Learning Identity (Feature 8)** | Self Only | Denied | Targeted analysis with audit | `JwtAuthGuard`, `RolesGuard` (`STUDENT`, `ADMIN`) |
 | **Access Private AI Chat Assistant** | Self Only | Denied | Denied | `AiAssistantPrivacyGuard` (Blocks Faculty & Admin) |
 | **Dynamic QR / OTP Lecture Check-in** | Allowed | Self Only | Self Only | `JwtAuthGuard`, `RolesGuard` |
 | **View Assigned Courses & Details** | Denied | Assigned Only| Full Scope | `JwtAuthGuard`, `RolesGuard` (`FACULTY`, `ADMIN`) |
@@ -639,7 +639,7 @@ graph TD
 ## 11. Complete API Reference
 
 ### 11.1 Master API Route Table
-The JEASR backend exposes **89 verified RESTful endpoints** across 17 controller files. Every endpoint is audited below with exact HTTP method, path, authentication requirements, authorized roles, multi-tenancy enforcement, request parameters, DTOs, and source file locations.
+A source scan on 2026-11-29 found **123 HTTP route decorators across 17 controller files**. The table below is a historical snapshot and is **not authoritative for deployment gating**: it contains known formatting corruption and an outdated endpoint count. Use `*.controller.ts` decorators and retained Swagger output as the source of truth until this section is regenerated.
 
 | # | Method | Endpoint | Module | Auth | Role | Tenant Scoped | Route Params | Query Params | Body DTO | Source File |
 | :-: | :--- | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -1259,7 +1259,7 @@ sequenceDiagram
 2. **Email Verification OTP**:
    - Endpoint: `POST /auth/email/send-otp` generates a cryptographically random 6-digit numeric passcode.
    - Time-to-Live: Strict 10-minute expiration window cached in memory/database.
-   - Dispatch: Relayed via Nodemailer using configured institutional SMTP relay (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`).
+   - Dispatch: Sent through the configured Resend provider (`RESEND_API_KEY`, `RESEND_PROVIDER_ACCOUNT_ID`, `RESEND_FROM`, `RESEND_TIMEOUT_MS`); no SMTP fallback is configured.
    - Verification: `POST /auth/email/verify-otp` verifies matching code before email activation.
 3. **Google OAuth 2.0 Social Login**:
    - Endpoint: `POST /auth/google`.
@@ -1740,19 +1740,23 @@ All test suites across backend and mobile have been executed and verified live a
 
 ```text
 ============================================================
-JEASR VERIFIED TEST EXECUTION RESULTS
+JEASR VERIFIED TEST EXECUTION RESULTS (2026-11-29)
 ============================================================
 Backend Unit & Security Suites (Jest):
-  Test Suites: 5 passed, 5 total
-  Tests:       51 passed, 51 total (100% Pass Rate)
-  Time:        2.789 s
+  Test Suites: 46 passed, 10 skipped, 56 total
+  Tests:       414 passed, 37 skipped, 451 total
+  Exit code:   0
+  Log:         jeasr-deploy-preflight-20261129T173614Z-6f5c1ca3-npm-test.log
 
-Mobile Unit & Navigation Suites (Flutter Test):
-  All 33 tests passed! (100% Pass Rate)
-  Time:        5.2 s
+Mobile Unit & Navigation Suites (Flutter test):
+  All 64 tests passed
+  Exit code: 0
+  Log:       jeasr-deploy-preflight-20261129T173614Z-6f5c1ca3-phase-flutter-test-full.log
 
 Flutter Static Analysis (flutter analyze):
-  0 Errors, 0 Warnings (24 informational hints on deprecated props)
+  No issues found (17.2s)
+  Log:       jeasr-deploy-preflight-20261129T173614Z-6f5c1ca3-phase-flutter-analyze.log
+  Log: jeasr-deploy-preflight-20261129T173614Z-6f5c1ca3-flutter-analyze.log
 ============================================================
 ```
 
@@ -1765,7 +1769,7 @@ Flutter Static Analysis (flutter analyze):
 | `apps/mobile/test/navigation_rules_test.dart` | Mandatory Navigation Rules | 6 | `PASSED` | Verifies GoRouter deep-linking, detail stack, and safe back |
 | `apps/mobile/test/navigation_stack_test.dart` | Navigation Stack & SafeBack | 3 | `PASSED` | Verifies historical pop stack integrity |
 | `apps/mobile/test/secure_storage_service_test.dart` | Secure Storage Service | 4 | `PASSED` | Verifies hardware keyring token encryption and clearing |
-| `apps/mobile/test/widget_test.dart` | Jeasr App Smoke Test | 7 | `PASSED` | Smoke tests multi-role root app rendering |
+| `apps/mobile/test/widget_test.dart` | Jeasr App Smoke Test | 1 | `PASSED` | Smoke test for root app rendering |
 
 
 ---
@@ -1795,16 +1799,15 @@ JEASR configurations are governed by `apps/backend/.env` with a corresponding `a
 | **`DATABASE_URL`** | **YES** | `postgresql://user:pass@127.0.0.1:5432/jeasr_db?schema=public` | Prisma ORM database connection | **Critical Secret** |
 | **`JWT_SECRET`** | **YES** | `jeasr_super_secure_jwt_secret_key_2026` | Signing & verifying JWT auth tokens | **Critical Secret** |
 | **`AI_GATEWAY_URL`** | **YES** | `https://ai-gateway.jeasr.internal/v1` | OmniRoute AI proxy endpoint | Internal Network URL |
-| **`OMNIROUTE_API_KEY`** | NO | Bearer token supplied by the OmniRoute administrator | Optional gateway authentication | **Critical Secret** |
+| **`OMNIROUTE_API_KEY`** | **YES in production** | Bearer token supplied by the OmniRoute administrator | Required gateway authentication in production; optional only where the gateway explicitly disables auth | **Critical Secret** |
 | **`OMNIROUTE_MODEL_ASSISTANT`** | **YES** | `google/gemini-3.5-flash-lite` | Student/faculty assistant model; no fallback | Public Configuration |
 | **`OMNIROUTE_MODEL_REPORTS`** | **YES** | `google/gemini-3.8-flash` | Institution reports model; no fallback | Public Configuration |
 | **`OMNIROUTE_MODEL_LEARNING_IDENTITY`** | **YES** | `google/gemini-3.8-flash` | Learning identity model; no fallback | Public Configuration |
 | **`PORT`** | NO | `3000` | HTTP server port for NestJS backend | Public Configuration |
-| **`SMTP_HOST`** | NO | `smtp.gmail.com` | Nodemailer email OTP relay server | Service Configuration |
-| **`SMTP_PORT`** | NO | `587` | SMTP TLS/STARTTLS network port | Service Configuration |
-| **`SMTP_USER`** | NO | `noreply@jeasr.edu` | SMTP authentication username | Service Configuration |
-| **`SMTP_PASS`** | NO | `app_specific_password_here` | SMTP authentication password | **Critical Secret** |
-| **`SMTP_FROM`** | NO | `"منصة جسر التعليمية" <noreply@jeasr.edu>` | Outgoing email header display name | Public Configuration |
+| **`RESEND_API_KEY`** | **YES** | Supplied through secret manager | Send-only Resend transactional email; no SMTP fallback | **Critical Secret** |
+| **`RESEND_PROVIDER_ACCOUNT_ID`** | **YES** | `resend:v1:<environment>:<stable-id>` | Stable logical sending account identity | Public Configuration |
+| **`RESEND_FROM`** | **YES** | `JEASR <onboarding@resend.dev>` for local tests only | Verified sender identity | Public Configuration |
+| **`RESEND_TIMEOUT_MS`** | NO | `10000` (1000-60000) | Resend request timeout | Public Configuration |
 | **`GOOGLE_CLIENT_ID`**| NO | `123456789-abc.apps.googleusercontent.com` | Server verification of Google OAuth tokens | Public Identifier |
 
 ---
@@ -1868,11 +1871,11 @@ flutter run -t lib/main_institution.dart -d chrome
 
 #### 5. Executing the Quality & Verification Suites
 ```bash
-# 1. Run Backend Jest Tests (51/51 tests)
+# 1. Run Backend Jest Tests (414 passed, 37 skipped in the 2026-11-29 run)
 cd apps/backend
 npm test
 
-# 2. Run Mobile Tests (33/33 tests)
+# 2. Run Mobile Tests (64 passed in the 2026-11-29 phase run)
 cd ../mobile
 flutter test
 
@@ -1950,27 +1953,27 @@ flutter build apk -t lib/main_student.dart --release
 | System / Subsystem | Status | Codebase Evidence | Remaining Work |
 | :--- | :---: | :--- | :--- |
 | **System Architecture** | **PASS** | Monorepo layout with 14 backend modules & 3 mobile app targets | Maintain decoupled modular boundaries |
-| **Backend REST Core** | **PASS** | 89 verified endpoints in 17 controllers, NestJS 11, Swagger docs | None |
-| **Flutter Mobile & Web** | **PASS** | 34 screens, 3 distinct app entry points, Riverpod state container | Transition student self-registration |
-| **Database & ORM** | **PASS** | 23 Prisma models, 11 enums, PostgreSQL 16 + pgvector | None |
-| **Multi-Tenancy** | **PASS** | `AsyncLocalStorage` context + Prisma `$extends` auto-filtering | None |
-| **Authentication** | **PASS** | JWT Bearer, bcryptjs, OTP Nodemailer, Google OAuth verified | Invite activation flow for students |
-| **Authorization / RBAC** | **PASS** | `RolesGuard` + `AiAssistantPrivacyGuard` enforced across all routes | None |
-| **AI Gateway Integration**| **PASS** | OmniRoute uses per-job model configuration (zero fallback) | None |
-| **RAG Knowledge Base** | **PASS** | 500-char chunking, 384D dense vectors, cosine search | Native PDF parsing pipeline |
-| **Feature 7 (Cohort PDF)**| **PASS** | Complete backend calculation engine + Flutter PDF viewer/share | None |
-| **Feature 8 (Learning ID)**| **PASS** | Historical snapshots, Strengths/Weaknesses analytics | None |
-| **Central Scheduling** | **PASS** | Timetable solver, conflict matrix detection, batch create | UI drag-and-drop calendar refinements |
-| **Lecture Attendance** | **PASS** | 60s dynamic QR, 6-digit OTP, Wi-Fi SSID check, heartbeat ping | None |
-| **Faculty Workspace** | **PASS** | Course details, my courses, schedule, assignments & grading | None |
-| **Student Academics** | **PASS** | Progress tracker, cumulative GPA calculation, lecture list | None |
+| **Backend REST Core** | **PARTIAL** | 123 route decorators in 17 controllers (source scan); Swagger docs available after authorized build | Regenerate §11 API table; runtime endpoint verification |
+| **Flutter Mobile & Web** | **PARTIAL** | 34 screens, 3 distinct app entry points, Riverpod state container | Release builds with HTTPS base URL; per-target branding |
+| **Database & ORM** | **PARTIAL** | Prisma models, enums, PostgreSQL 16 + pgvector | Applied migration state and backup/restore rehearsal |
+| **Multi-Tenancy** | **PARTIAL** | `AsyncLocalStorage` context + Prisma `$extends` auto-filtering | Runtime database/e2e verification |
+| **Authentication** | **PARTIAL** | JWT Bearer, bcryptjs, Resend OTP delivery, Google OAuth | Runtime verification; admin/student privacy reconciliation |
+| **Authorization / RBAC** | **PARTIAL** | `RolesGuard` + `AiAssistantPrivacyGuard` in source | Runtime route e2e; protected-file drift resolution |
+| **AI Gateway Integration**| **PARTIAL** | OmniRoute uses per-job model configuration (zero fallback) | Live provider/model acceptance; cost/quota config |
+| **RAG Knowledge Base** | **PARTIAL** | 500-char chunking, 384D dense vectors, cosine search | Native PDF parsing pipeline; runtime relevance verification |
+| **Feature 7 (Cohort PDF)**| **PARTIAL** | Backend calculation engine + Flutter PDF viewer/share | Runtime PDF/font verification; AI output sanitization |
+| **Feature 8 (Learning ID)**| **PARTIAL** | Historical snapshots, Strengths/Weaknesses analytics | Graceful `isAvailable:false` degradation contract pending |
+| **Central Scheduling** | **PARTIAL** | Timetable solver, conflict matrix detection, batch create | No drag-and-drop implementation; saved slots must be verified |
+| **Lecture Attendance** | **PARTIAL** | 60s dynamic QR, 6-digit OTP, heartbeat ping | Wi-Fi SSID is a non-proof hint; mobile QR camera scan absent |
+| **Faculty Workspace** | **PARTIAL** | Course details, my courses, schedule, assignments & grading | Remove fabricated engagement defaults and false recording success |
+| **Student Academics** | **PARTIAL** | Progress tracker, cumulative GPA calculation, lecture list | Assessment submit is local-only in mobile client |
 | **Design System & Theme** | **PASS** | Unified AppColors, Cairo typography, JeasrAppShell, light/dark | None |
-| **RTL Localization** | **PASS** | Native Arabic RTL directionality, bilingual AppStrings | None |
-| **Hardware Keyring Storage**| **PASS** | `EncryptedSharedPreferences` on Android, Keychain on iOS | None |
-| **Backend Automated Tests**| **PASS** | 5 test suites, 51/51 Jest tests passing (100% success rate) | Expand E2E scenario suites |
-| **Mobile Automated Tests** | **PASS** | 33/33 Flutter tests passing (100% success rate) | Add full widget golden tests |
-| **Web Platform Target** | **PASS** | Verified running on Chrome and Edge | None |
-| **Windows Desktop Target**| **PASS** | Verified compiling and executing on Windows | None |
+| **RTL Localization** | **PASS** | Native Arabic RTL directionality, bilingual AppStrings | PDF font runtime dependency must be bundled |
+| **Hardware Keyring Storage**| **PASS** | `EncryptedSharedPreferences` on Android, Keychain on iOS | Native release verification pending |
+| **Backend Automated Tests**| **PASS** | 46 suites passed / 10 skipped; 414 tests passed / 37 skipped (2026-11-29) | Expand DB/e2e suites |
+| **Mobile Automated Tests** | **PASS** | 64 tests passed (2026-11-29 phase run) | Add release/e2e and device coverage |
+| **Web Platform Target** | **NOT RE-VERIFIED** | Supported in source | Release build/HTTPS smoke needed |
+| **Windows Desktop Target**| **NOT RE-VERIFIED** | Supported in source | Release build/HTTPS smoke needed |
 
 ---
 
@@ -2095,11 +2098,68 @@ This technical document reflects the **exact, verified state of the JEASR reposi
 
 - **Unified Monorepo**: Completely functional with decoupled NestJS 11 backend and Flutter 3.41 multi-target client.
 - **Strict Role Isolation**: Three distinct application entry points (`main_student.dart`, `main_faculty.dart`, `main_institution.dart`) communicating through a single, secure API client.
-- **Audited API Inventory**: **89 fully verified endpoints** across 17 controllers, backed by 45 validated DTO classes.
+- **API Inventory**: 123 route decorators across 17 controllers (source scan 2026-11-29); §11 historical table requires regeneration.
 - **Enterprise Multi-Tenancy**: Built directly into Node.js `AsyncLocalStorage` and extended Prisma queries, preventing cross-tenant leakage at the ORM layer.
 - **Deterministic AI Architecture**: Uses the explicitly configured model for each job through OmniRoute under an absolute zero-fallback policy with complete student privacy isolation.
-- **100% Passing Test Suite**: 51/51 Jest backend tests passing, 33/33 Flutter tests passing, and 0 compiler/analyzer errors.
+- **Verified Static Test Baseline (2026-11-29)**: 414 Jest tests passed with 37 skipped (exit 0), 64 Flutter tests passed, and 0 analyzer issues. Runtime, DB-gated, and e2e suites remain separate unverified gates.
 
 *Document Prepared By: Lead Software Architect & Technical Documentation Engineer*  
 *Target Repository: C:\jeasr_App\jeasr*  
 *Timestamp: September 2026*
+
+---
+
+## 37. Second remediation / production baseline
+
+This section is additive. It records production-readiness requirements for the current working tree and does not replace earlier sections. The Phase 0 evidence map is in `docs/SECOND_REMEDIATION_MAP.md`; the static-check workflow is in `.github/workflows/ci.yml`. Neither was executed as part of this documentation workstream.
+
+### 37.1 Application targets
+
+The Flutter client is compiled as three separate user applications; no app may expose another role's screens or data.
+
+```bash
+cd apps/mobile
+flutter run -t lib/main_student.dart -d chrome      # jeasr Student / جسر الطالب
+flutter run -t lib/main_faculty.dart -d chrome      # jeasr Faculty / جسر عضو هيئة التدريس
+flutter run -t lib/main_institution.dart -d chrome  # jeasr Institution / جسر إدارة المؤسسة
+```
+
+`lib/main.dart` remains a development-only multi-role switcher and is not a production target.
+
+### 37.2 Required environment names (values deliberately omitted)
+
+Configure these through the platform secret manager or an isolated local environment file; never commit values.
+
+- **Core/runtime:** `NODE_ENV`, `PORT`, `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `BCRYPT_ROUNDS`
+- **Crypto/audit:** `CREDENTIAL_EMAIL_ENCRYPTION_KEY`, `CREDENTIAL_EMAIL_JOB_RETENTION_DAYS`, `LOGIN_EVENT_HASH_SECRET`, `LOGIN_EVENT_RETENTION_MONTHS`, `ALLOW_SYSTEM_PRISMA`
+- **HTTP/deployment:** `TRUST_PROXY_HOPS`, `CORS_ORIGINS`, `SWAGGER_ENABLED`
+- **Auth/OTP/limits:** `SELF_REGISTRATION_ENABLED`, `OTP_TRUST_DAYS`, `TRUSTED_DEVICE_MAX`, `OTP_MAX_ATTEMPTS`, `OTP_MAX_RESENDS`, `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_ACCOUNT_SENDS_PER_HOUR`, `OTP_IP_SENDS_PER_HOUR`, `LOGIN_IDENTITY_FAILURE_LIMIT`, `LOGIN_IP_FAILURE_LIMIT`, `LOGIN_WINDOW_MINUTES`, `LOGIN_MIN_RESPONSE_MS`, `CHANGE_PASSWORD_FAILURE_LIMIT`, `PLATFORM_MAX_STUDENT_QUOTA`, `PLATFORM_MAX_FACULTY_QUOTA`
+- **Mail/OAuth:** `LOGIN_URL`, `RESEND_API_KEY`, `RESEND_PROVIDER_ACCOUNT_ID`, `RESEND_FROM`, `RESEND_TIMEOUT_MS`, `GOOGLE_CLIENT_ID`
+- **AI/OmniRoute:** `AI_GATEWAY_URL`, `OMNIROUTE_API_KEY`, `OMNIROUTE_MODEL_ASSISTANT`, `OMNIROUTE_MODEL_REPORTS`, `OMNIROUTE_MODEL_LEARNING_IDENTITY`
+- **Knowledge base/cost controls:** `MAX_UPLOAD_MB`, `MAX_EXTRACTED_CHARS`, `MAX_CHUNKS`, `STUDENT_SEARCH_RATE_LIMIT`, `STUDENT_SEARCH_RATE_WINDOW_MS`, `AI_INPUT_TOKEN_PRICE_USD_PER_MILLION`, `AI_OUTPUT_TOKEN_PRICE_USD_PER_MILLION`, `AI_AVG_INPUT_TOKENS_PER_QUESTION`, `AI_AVG_OUTPUT_TOKENS_PER_QUESTION`
+- **Optional isolated test DB:** `TEST_DATABASE_URL` (DB-gated Jest suites skip when unset)
+
+No fallback model identifiers may be supplied. Each OmniRoute job must use only its exact configured identifier.
+
+### 37.3 Controlled Prisma commands
+
+Run from `apps/backend`. `validate` and `generate` are local schema/client operations. `migrate deploy` changes database state and must be executed only against an explicitly isolated database by an authorized owner after review.
+
+```bash
+cd apps/backend
+npx prisma@6.4.0 validate
+npx prisma@6.4.0 generate
+npx prisma@6.4.0 migrate deploy   # isolated DB only
+```
+
+CI does not supply `DATABASE_URL` or `TEST_DATABASE_URL` and performs no migration or database operation.
+
+### 37.4 Proxy trust and HTTPS API requirement
+
+- `TRUST_PROXY_HOPS=0` is the default: forwarded client-IP headers are ignored when the API is directly exposed.
+- In production behind a trusted reverse proxy, set `TRUST_PROXY_HOPS` to the **exact** number of trusted hops. The proxy must sanitize `X-Forwarded-For` and related headers before forwarding; never trust client-supplied forwarding chains.
+- The production API must be reached over HTTPS. Release Flutter targets require an HTTPS base URL supplied by the deployment owner. No production URL, token, credential, or device target is embedded in CI or this documentation.
+
+### 37.5 Working tree versus HEAD
+
+Critical security and production-baseline fixes currently live in the **working tree** on branch `feature/institution-account-flow` at HEAD `b7a94024ec72f8cb52cb1553d9f469ae6f36f0e3`. They are **not** in HEAD until separately reviewed and committed. No commit, push, reset, clean, checkout, restore, stash, rebase, merge, or history rewrite was performed by this documentation/CI workstream, and all pre-existing untracked artifacts were preserved.

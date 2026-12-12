@@ -7,7 +7,12 @@ import { AiQuotaService } from './ai-quota.service';
 
 @Module({
   controllers: [AiAssistantController],
-  providers: [AiAssistantService, AiQuotaService, PrismaService, KnowledgeBaseService],
+  providers: [
+    AiAssistantService,
+    AiQuotaService,
+    PrismaService,
+    KnowledgeBaseService,
+  ],
   exports: [AiAssistantService, AiQuotaService],
 })
 export class AiAssistantModule {}

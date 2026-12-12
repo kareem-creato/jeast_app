@@ -1,4 +1,8 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../core/database/prisma.service';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -6,6 +10,24 @@ import * as path from 'path';
 @Injectable()
 export class UsersService {
   constructor(private prisma: PrismaService) {}
+
+  /** Validate the actual bytes, never just the client-declared MIME type. */
+  private assertImageSignature(buffer: Buffer, extension: string): void {
+    const has = (offset: number, bytes: number[]) =>
+      bytes.every((byte, index) => buffer[offset + index] === byte);
+    const isJpeg = has(0, [0xff, 0xd8, 0xff]);
+    const isPng = has(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    // RIFF....WEBP
+    const isWebp =
+      has(0, [0x52, 0x49, 0x46, 0x46]) && has(8, [0x57, 0x45, 0x42, 0x50]);
+    const valid =
+      (['.jpg', '.jpeg'].includes(extension) && isJpeg) ||
+      (extension === '.png' && isPng) ||
+      (extension === '.webp' && isWebp);
+    if (!valid) {
+      throw new BadRequestException('محتوى الصورة غير مطابق لامتدادها');
+    }
+  }
 
   async getProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -78,7 +100,13 @@ export class UsersService {
                 facultyCourses: {
                   include: { faculty: { select: { name: true, email: true } } },
                 },
-                _count: { select: { lectures: true, courseDocuments: true, assessments: true } },
+                _count: {
+                  select: {
+                    lectures: true,
+                    courseDocuments: true,
+                    assessments: true,
+                  },
+                },
               },
             },
           },
@@ -96,11 +124,19 @@ export class UsersService {
 
     const enrolledCourses = student.enrollments.map((e) => {
       const courseId = e.course.id;
-      const courseAttendance = attendanceRecords.filter((r) => r.courseId === courseId);
-      const presentCount = courseAttendance.filter((r) => r.status === 'PRESENT').length;
+      const courseAttendance = attendanceRecords.filter(
+        (r) => r.courseId === courseId,
+      );
+      const presentCount = courseAttendance.filter(
+        (r) => r.status === 'PRESENT',
+      ).length;
       const totalLectures = courseAttendance.length;
-      const attendancePercentage = totalLectures > 0 ? Math.round((presentCount / totalLectures) * 100) : 100;
-      const facultyName = e.course.facultyCourses[0]?.faculty?.name || 'د. غير محدد';
+      const attendancePercentage =
+        totalLectures > 0
+          ? Math.round((presentCount / totalLectures) * 100)
+          : 100;
+      const facultyName =
+        e.course.facultyCourses[0]?.faculty?.name || 'د. غير محدد';
 
       return {
         courseId: e.course.id,
@@ -163,12 +199,16 @@ export class UsersService {
 
     const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!allowedMimeTypes.includes(file.mimetype)) {
-      throw new BadRequestException('نوع الملف غير مسموح به. يُسمح فقط بصور (JPG, PNG, WEBP)');
+      throw new BadRequestException(
+        'نوع الملف غير مسموح به. يُسمح فقط بصور (JPG, PNG, WEBP)',
+      );
     }
 
     const maxSizeBytes = 5 * 1024 * 1024;
     if (file.size > maxSizeBytes) {
-      throw new BadRequestException('حجم الصورة كبير جداً. الحد الأقصى المسموح به هو 5 ميجابايت');
+      throw new BadRequestException(
+        'حجم الصورة كبير جداً. الحد الأقصى المسموح به هو 5 ميجابايت',
+      );
     }
 
     const fileExt = path.extname(file.originalname).toLowerCase();
@@ -176,6 +216,7 @@ export class UsersService {
     if (!allowedExts.includes(fileExt)) {
       throw new BadRequestException('امتداد الملف غير مسموح به');
     }
+    this.assertImageSignature(file.buffer, fileExt);
 
     const uploadDir = path.join(process.cwd(), 'uploads', 'avatars');
     if (!fs.existsSync(uploadDir)) {
@@ -194,7 +235,10 @@ export class UsersService {
       select: { avatarUrl: true },
     });
 
-    if (existingUser?.avatarUrl && existingUser.avatarUrl.startsWith('/uploads/avatars/')) {
+    if (
+      existingUser?.avatarUrl &&
+      existingUser.avatarUrl.startsWith('/uploads/avatars/')
+    ) {
       const oldFileName = path.basename(existingUser.avatarUrl);
       const oldFilePath = path.join(uploadDir, oldFileName);
       if (fs.existsSync(oldFilePath)) {

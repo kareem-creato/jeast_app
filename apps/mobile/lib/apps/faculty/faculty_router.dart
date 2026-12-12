@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'faculty_splash_screen.dart';
 import 'faculty_login_screen.dart';
 import 'faculty_registration_screen.dart';
+import 'faculty_application_status_screen.dart';
 import '../../features/admin/presentation/faculty_lectures_screen.dart';
 import '../../features/faculty/presentation/faculty_home_dashboard_screen.dart';
 import '../../features/faculty/presentation/faculty_my_courses_screen.dart';
@@ -36,7 +37,20 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/faculty-register',
-        builder: (context, state) => const FacultyRegistrationScreen(),
+        builder: (context, state) => FacultyRegistrationScreen(
+          reapplyMode: state.uri.queryParameters['mode'] == 'reapply',
+        ),
+      ),
+      GoRoute(
+        path: '/faculty-application-status',
+        builder: (context, state) {
+          final extra = state.extra is Map ? state.extra as Map : const {};
+          return FacultyApplicationStatusScreen(
+            institutionSlug: extra['institutionSlug']?.toString(),
+            accountCode: extra['accountCode']?.toString(),
+            password: extra['password']?.toString(),
+          );
+        },
       ),
       GoRoute(
         path: '/change-password',
@@ -79,8 +93,16 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/faculty-knowledge-search',
+        builder: (context, state) =>
+            const StudentKnowledgeSearchScreen(facultyScope: true),
+      ),
+      // Legacy alias kept for existing deep links, but it must never call the
+      // student-scoped endpoint from a faculty session.
+      GoRoute(
         path: '/student-knowledge-search',
-        builder: (context, state) => const StudentKnowledgeSearchScreen(),
+        builder: (context, state) =>
+            const StudentKnowledgeSearchScreen(facultyScope: true),
       ),
       GoRoute(
         path: '/profile',
@@ -98,12 +120,12 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
         return null;
       }
 
-      if (state.matchedLocation == '/faculty-register') return '/faculty-login';
-
       final isRoot = state.matchedLocation == '/';
       final isSplash = state.matchedLocation == '/splash';
       final isLogin = state.matchedLocation == '/faculty-login';
       final isRegister = state.matchedLocation == '/faculty-register';
+      final isApplicationStatus =
+          state.matchedLocation == '/faculty-application-status';
 
       if (authState.isAuthenticated && authState.role != UserRole.faculty) {
         return isLogin ? null : '/faculty-login';
@@ -118,7 +140,11 @@ final facultyRouterStateProvider = Provider<GoRouter>((ref) {
       if (authState.otpPending) return state.matchedLocation == '/login-otp' ? null : '/login-otp';
 
       if (!authState.isAuthenticated) {
-        if (!isSplash && !isLogin && state.matchedLocation != '/login-otp') {
+        if (!isSplash &&
+            !isLogin &&
+            !isRegister &&
+            !isApplicationStatus &&
+            state.matchedLocation != '/login-otp') {
           return '/faculty-login';
         }
         return null;

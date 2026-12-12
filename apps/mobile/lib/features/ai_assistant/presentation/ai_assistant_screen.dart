@@ -1,8 +1,8 @@
 import '../../../core/router/navigation_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../packages/design_system/app_colors.dart';
 import '../providers/ai_assistant_provider.dart';
 
 class AiAssistantScreen extends ConsumerStatefulWidget {
@@ -51,7 +51,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
 
-    ref.read(aiAssistantProvider.notifier).askQuestionStream(
+    ref.read(aiAssistantProvider.notifier).askQuestion(
           text,
           docTitle: widget.initialDocTitle,
           contextText: widget.initialContextText,
@@ -80,10 +80,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('المساعد الذكي (OmniRoute Gateway AI)'),
+        title: const Text('المساعد الذكي (عبر الخادم الآمن)'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.go('/dashboard'),
+          onPressed: () => NavigationService.safeBack(context, ref),
         ),
         actions: [
           Builder(
@@ -114,7 +114,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                       style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                     ),
                     Text(
-                      'محفوظة ومفلترة بـ institutionId',
+                      'محفوظة ومعزولة على الخادم حسب المؤسسة',
                       style: TextStyle(color: Colors.white70, fontSize: 11),
                     ),
                   ],
@@ -146,18 +146,36 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       ),
       body: Column(
         children: [
-          // Model Combo Header Bar
+          // Backend-only AI status. No gateway URL or model key is exposed here.
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: Colors.teal.shade50,
-            child: const Row(
+            color: aiState.isBackendAvailable
+                ? AppColors.warmGold.withValues(alpha: 0.12)
+                : AppColors.errorRed.withValues(alpha: 0.10),
+            child: Row(
               children: [
-                Icon(Icons.hub_outlined, color: AppTheme.primaryTeal, size: 18),
-                SizedBox(width: 8),
+                Icon(
+                  aiState.isBackendAvailable
+                      ? Icons.hub_outlined
+                      : Icons.cloud_off_outlined,
+                  color: aiState.isBackendAvailable
+                      ? AppColors.burgundy
+                      : AppColors.errorRedDark,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'OmniRoute Gateway: Medium Sensitivity',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primaryDark),
+                    aiState.isBackendAvailable
+                        ? 'المساعد الذكي متاح عبر الخادم الآمن ومصادر المؤسسة المعتمدة'
+                        : 'المساعد الذكي غير متاح حالياً؛ الإجابات متوقفة حتى عودة الخدمة.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: aiState.isBackendAvailable
+                          ? AppColors.deepMidnightBlue
+                          : AppColors.errorRedDark,
+                    ),
                   ),
                 ),
               ],
@@ -169,11 +187,13 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
             child: ListView.builder(
               controller: _scrollController,
               padding: const EdgeInsets.all(16),
-              itemCount: aiState.messages.length + (aiState.isStreaming ? 1 : 0),
+              itemCount:
+                  aiState.messages.length + (aiState.isAwaitingAnswer ? 1 : 0),
               itemBuilder: (context, index) {
-                if (index == aiState.messages.length && aiState.isStreaming) {
-                  // Active Progressive Stream Bubble (SSE Stream)
-                  return _buildStreamingBubble(aiState.activeStreamingText);
+                if (index == aiState.messages.length &&
+                    aiState.isAwaitingAnswer) {
+                  // One ordinary HTTP request is pending; no incremental text.
+                  return _buildPendingAnswerBubble();
                 }
 
                 final msg = aiState.messages[index];
@@ -205,7 +225,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                 ),
                 IconButton(
                   icon: const Icon(Icons.send_rounded, color: AppTheme.primaryTeal),
-                  onPressed: aiState.isStreaming ? null : _sendMessage,
+                  onPressed: aiState.isAwaitingAnswer ? null : _sendMessage,
                 ),
               ],
             ),
@@ -310,9 +330,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     );
   }
 
-  Widget _buildStreamingBubble(String activeText) {
+  Widget _buildPendingAnswerBubble() {
     return Align(
-      alignment: Alignment.centerRight,
+      alignment: Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.all(14),
@@ -322,28 +342,18 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: AppTheme.primaryTeal),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primaryTeal),
-                ),
-                SizedBox(width: 6),
-                Text(
-                  'جاري البث التدريجي (SSE Stream)...',
-                  style: TextStyle(fontSize: 10, color: AppTheme.primaryTeal, fontWeight: FontWeight.bold),
-                ),
-              ],
+            SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primaryTeal),
             ),
-            const SizedBox(height: 8),
+            SizedBox(width: 8),
             Text(
-              activeText.isEmpty ? '...' : activeText,
-              style: const TextStyle(fontSize: 14, height: 1.5, color: Colors.black87),
+              'جاري انتظار رد المساعد...',
+              style: TextStyle(fontSize: 12, color: AppTheme.primaryTeal, fontWeight: FontWeight.bold),
             ),
           ],
         ),

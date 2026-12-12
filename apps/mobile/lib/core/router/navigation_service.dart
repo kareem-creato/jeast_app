@@ -55,7 +55,8 @@ class NavigationService {
     final bool isStudentLocation = currentLocation.startsWith('/student-') ||
         currentLocation == '/student-learning-identity' ||
         currentLocation == '/student-lectures' ||
-        currentLocation == '/student-ai-assistant';
+        currentLocation == '/student-ai-assistant' ||
+        currentLocation == '/ai-assistant';
 
     final role = isFacultyLocation
         ? UserRole.faculty

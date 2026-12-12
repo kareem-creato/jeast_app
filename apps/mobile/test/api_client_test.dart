@@ -26,6 +26,43 @@ void main() {
     expect(ApiClient.baseUrl, 'http://127.0.0.1:3000');
   });
 
+  test('rejects absolute and traversal paths before any network call', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    var called = false;
+    final api = ApiClient(
+      SecureStorageService(),
+      client: MockClient((_) async {
+        called = true;
+        return http.Response('{}', 200);
+      }),
+    );
+
+    await expectLater(
+      api.get('https://evil.example.test/steal'),
+      throwsA(isA<ApiException>()),
+    );
+    await expectLater(
+      api.get('/lectures/../../secrets'),
+      throwsA(isA<ApiException>()),
+    );
+    expect(called, isFalse);
+  });
+
+  test('maps malformed JSON responses to a sanitized API exception', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final api = ApiClient(
+      SecureStorageService(),
+      client: MockClient(
+        (_) async => http.Response('<html>not json</html>', 200),
+      ),
+    );
+
+    final error = await api.get('/users/profile').catchError((Object e) => e);
+    expect(error, isA<ApiException>());
+    expect((error as ApiException).statusCode, 502);
+    expect(error.toString(), isNot(contains('<html>')));
+  });
+
   test(
     'authenticated 401 expires the secure session and notifies the auth layer',
     () async {

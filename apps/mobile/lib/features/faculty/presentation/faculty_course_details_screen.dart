@@ -51,6 +51,7 @@ class _FacultyCourseDetailsScreenState
       }
     } catch (e) {
       final errStr = e.toString();
+      final safeErr = sanitizeApiError(e);
       if (errStr.contains('403') ||
           errStr.contains('غير مصرح') ||
           errStr.contains('Forbidden')) {
@@ -61,7 +62,7 @@ class _FacultyCourseDetailsScreenState
         });
       } else {
         setState(() {
-          _errorMessage = 'تعذر تحميل بيانات المقرر الدراسي: $errStr';
+          _errorMessage = 'تعذر تحميل بيانات المقرر الدراسي: $safeErr';
         });
       }
     } finally {
@@ -711,7 +712,16 @@ class _FacultyCourseDetailsScreenState
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('تعذر تحديث الصلاحيات: $error')));
+        ).showSnackBar(
+          SnackBar(
+            content: Text(
+              sanitizeApiError(
+                error,
+                fallback: 'تعذر تحديث الصلاحيات. حاول مجدداً.',
+              ),
+            ),
+          ),
+        );
       }
     }
   }

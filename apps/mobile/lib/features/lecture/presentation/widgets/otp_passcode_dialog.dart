@@ -32,7 +32,7 @@ class _OtpPasscodeDialogState extends ConsumerState<OtpPasscodeDialog> {
 
   Future<void> _submitPasscode() async {
     final passcode = _passcodeController.text.trim();
-    if (passcode.length != 6) {
+    if (!RegExp(r'^\d{6}$').hasMatch(passcode)) {
       setState(() {
         _errorMsg = 'يرجى إدخال كود مكون من 6 أرقام بالضبط';
       });
@@ -45,7 +45,8 @@ class _OtpPasscodeDialogState extends ConsumerState<OtpPasscodeDialog> {
     });
 
     final networkInfo = await ref.read(networkInfoServiceProvider).getWifiNetworkInfo();
-    final wifiSsid = networkInfo['ssid'] as String? ?? 'غير محدد';
+    // SSID is untrusted metadata only; the backend decides network presence.
+    final wifiSsid = (networkInfo['ssid'] as String?) ?? '';
 
     final result = await ref.read(lectureProvider.notifier).checkInWithPasscode(
           lectureId: widget.lectureId,

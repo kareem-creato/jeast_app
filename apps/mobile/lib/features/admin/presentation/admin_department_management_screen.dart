@@ -38,7 +38,7 @@ class _AdminDepartmentManagementScreenState extends ConsumerState<AdminDepartmen
       });
     } catch (e) {
       setState(() {
-        _errorMessage = e.toString();
+        _errorMessage = sanitizeApiError(e);
       });
     } finally {
       setState(() {
@@ -96,7 +96,7 @@ class _AdminDepartmentManagementScreenState extends ConsumerState<AdminDepartmen
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(e.toString())),
+                    SnackBar(content: Text(sanitizeApiError(e))),
                   );
                 }
               }
@@ -116,7 +116,7 @@ class _AdminDepartmentManagementScreenState extends ConsumerState<AdminDepartmen
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
+          SnackBar(content: Text(sanitizeApiError(e))),
         );
       }
     }

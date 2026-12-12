@@ -43,3 +43,4 @@ Thumbs.db
 
 # Nested Git metadata: mobile history will be integrated as a subtree
 apps/mobile/.git/
+**/uploads/

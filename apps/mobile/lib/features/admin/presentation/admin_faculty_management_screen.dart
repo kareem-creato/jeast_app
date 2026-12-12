@@ -70,7 +70,7 @@ class _AdminFacultyManagementScreenState
       });
     } catch (e) {
       setState(() {
-        _errorMessage = e.toString();
+        _errorMessage = sanitizeApiError(e);
       });
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -229,7 +229,7 @@ class _AdminFacultyManagementScreenState
                         if (!dialogContext.mounted) return;
                         setDialogState(() => isSaving = false);
                         dialogMessenger.showSnackBar(
-                          SnackBar(content: Text(e.toString())),
+                          SnackBar(content: Text(sanitizeApiError(e))),
                         );
                       }
                     },
@@ -248,12 +248,44 @@ class _AdminFacultyManagementScreenState
     );
   }
 
-  void _rejectFaculty(String facultyId) async {
+  Future<void> _rejectFaculty(String facultyId) async {
+    final reasonController = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('سبب رفض الطلب'),
+        content: TextField(
+          controller: reasonController,
+          maxLines: 3,
+          maxLength: 1000,
+          decoration: const InputDecoration(
+            labelText: 'اكتب سبب الرفض',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = reasonController.text.trim();
+              if (value.isNotEmpty) Navigator.of(dialogContext).pop(value);
+            },
+            child: const Text('تأكيد الرفض'),
+          ),
+        ],
+      ),
+    );
+    reasonController.dispose();
+    if (!mounted || reason == null || reason.isEmpty) return;
+
     final client = ref.read(apiClientProvider);
     try {
       await client.post(
         '/institution-admin/faculty/$facultyId/reject',
-        body: {'reason': 'مرفوض من قبل الإدارة'},
+        body: {'reason': reason},
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -264,7 +296,7 @@ class _AdminFacultyManagementScreenState
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(e.toString())));
+      ).showSnackBar(SnackBar(content: Text(sanitizeApiError(e))));
     }
   }
 
@@ -400,7 +432,7 @@ class _AdminFacultyManagementScreenState
                   _loadAllData();
                 } catch (e) {
                   if (!mounted) return;
-                  messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+                  messenger.showSnackBar(SnackBar(content: Text(sanitizeApiError(e))));
                 }
               },
               child: const Text('حفظ التكليفات'),

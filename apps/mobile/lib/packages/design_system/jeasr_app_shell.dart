@@ -300,6 +300,14 @@ class JeasrAppShell extends ConsumerWidget {
                     },
                   ),
                   ListTile(
+                    leading: const Icon(Icons.account_balance_outlined),
+                    title: const Text('بيانات المؤسسة'),
+                    onTap: () {
+                      NavigationService.safePop(context);
+                      context.go('/institution-settings');
+                    },
+                  ),
+                  ListTile(
                     leading: const Icon(Icons.domain_outlined),
                     title: Text(strings.navDepartments),
                     onTap: () {

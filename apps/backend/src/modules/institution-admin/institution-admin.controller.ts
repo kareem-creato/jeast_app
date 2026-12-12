@@ -1,6 +1,28 @@
-import { Controller, Get, Post, Put, Patch, Delete, Param, Query, Body, UseGuards, Req, UsePipes, ValidationPipe, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Patch,
+  Delete,
+  Param,
+  Query,
+  Body,
+  UseGuards,
+  Req,
+  UsePipes,
+  ValidationPipe,
+  UploadedFile,
+  UseInterceptors,
+  BadRequestException,
+} from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { InstitutionAdminService } from './institution-admin.service';
 import {
   ApproveFacultyDto,
@@ -18,7 +40,10 @@ import { Roles } from '../auth/roles.decorator';
 import { Role, JoinRequestStatus, UserStatus } from '@prisma/client';
 import { TenantScopeGuard } from '../../core/tenancy/tenant-scope.guard';
 import { InstitutionAccountsService } from './institution-accounts.service';
-import { CreateFacultyAccountDto, CreateStudentAccountDto } from './dto/create-institution-account.dto';
+import {
+  CreateFacultyAccountDto,
+  CreateStudentAccountDto,
+} from './dto/create-institution-account.dto';
 import { ResendCredentialsDto } from './dto/resend-credentials.dto';
 import { UpdateAccountEmailDto } from './dto/update-account-email.dto';
 import { AiQuotaService } from '../ai-assistant/ai-quota.service';
@@ -33,10 +58,25 @@ export class InstitutionAdminController {
     private aiQuotaService: AiQuotaService,
   ) {}
 
+  @ApiOperation({ summary: 'بيانات هوية المؤسسة لمسؤولها المخول' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  @Get('identity')
+  async getInstitutionIdentity(@Req() req: any) {
+    return this.adminService.getInstitutionIdentity(req.user);
+  }
+
   @ApiOperation({ summary: 'معاينة تكلفة سياسة حصة المساعد الذكي دون حفظها' })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Roles(Role.ADMIN)
   @Post('ai-quota/preview')
   async previewAiQuota(@Body() dto: AiQuotaPolicyDto, @Req() req: any) {
@@ -46,11 +86,21 @@ export class InstitutionAdminController {
   @ApiOperation({ summary: 'اعتماد إصدار جديد من سياسة حصة المساعد الذكي' })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Roles(Role.ADMIN)
   @Post('ai-quota/policies')
   async completeAiQuota(@Body() dto: AiQuotaPolicyDto, @Req() req: any) {
-    return this.aiQuotaService.complete(req.user.institutionId, req.user.userId, dto);
+    return this.aiQuotaService.complete(
+      req.user.institutionId,
+      req.user.userId,
+      dto,
+    );
   }
 
   @ApiOperation({ summary: 'سجل إصدارات سياسة حصة المساعد الذكي' })
@@ -62,7 +112,9 @@ export class InstitutionAdminController {
     return this.aiQuotaService.history(req.user.institutionId);
   }
 
-  @ApiOperation({ summary: 'استهلاك المساعد الذكي لهذا الشهر حسب الدور والمستخدم' })
+  @ApiOperation({
+    summary: 'استهلاك المساعد الذكي لهذا الشهر حسب الدور والمستخدم',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
   @Roles(Role.ADMIN)
@@ -71,27 +123,51 @@ export class InstitutionAdminController {
     return this.aiQuotaService.institutionUsage(req.user.institutionId);
   }
 
-  @ApiOperation({ summary: 'إنشاء حساب عضو هيئة تدريس باسم وبريد شخصي ولقب أكاديمي' })
+  @ApiOperation({
+    summary: 'إنشاء حساب عضو هيئة تدريس باسم وبريد شخصي ولقب أكاديمي',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Roles(Role.ADMIN)
   @Post('accounts/faculty')
-  async createFacultyAccount(@Body() dto: CreateFacultyAccountDto, @Req() req: any) {
+  async createFacultyAccount(
+    @Body() dto: CreateFacultyAccountDto,
+    @Req() req: any,
+  ) {
     return this.institutionAccountsService.createFacultyAccount(dto, req.user);
   }
 
-  @ApiOperation({ summary: 'إنشاء حساب طالب وتسكينه في قسم وسنة من المؤسسة الحالية' })
+  @ApiOperation({
+    summary: 'إنشاء حساب طالب وتسكينه في قسم وسنة من المؤسسة الحالية',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Roles(Role.ADMIN)
   @Post('accounts/students')
-  async createStudentAccount(@Body() dto: CreateStudentAccountDto, @Req() req: any) {
+  async createStudentAccount(
+    @Body() dto: CreateStudentAccountDto,
+    @Req() req: any,
+  ) {
     return this.institutionAccountsService.createStudentAccount(dto, req.user);
   }
 
-  @ApiOperation({ summary: 'عرض حساب طالب أو عضو هيئة تدريس تابع للمؤسسة الحالية' })
+  @ApiOperation({
+    summary: 'عرض حساب طالب أو عضو هيئة تدريس تابع للمؤسسة الحالية',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
   @Roles(Role.ADMIN)
@@ -100,24 +176,57 @@ export class InstitutionAdminController {
     return this.institutionAccountsService.getManagedAccount(id, req.user);
   }
 
-  @ApiOperation({ summary: 'إعادة تعيين كلمة المرور وإرسال بيانات الدخول لحساب تابع للمؤسسة' })
+  @ApiOperation({
+    summary: 'إعادة تعيين كلمة المرور وإرسال بيانات الدخول لحساب تابع للمؤسسة',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Roles(Role.ADMIN)
   @Post('accounts/:id/resend-credentials')
-  async resendCredentials(@Param('id') id: string, @Body() dto: ResendCredentialsDto, @Req() req: any) {
-    return this.institutionAccountsService.resendCredentials(id, dto.password, req.user);
+  async resendCredentials(
+    @Param('id') id: string,
+    @Body() dto: ResendCredentialsDto,
+    @Req() req: any,
+  ) {
+    return this.institutionAccountsService.resendCredentials(
+      id,
+      dto.password,
+      req.user,
+    );
   }
 
-  @ApiOperation({ summary: 'تصحيح البريد الشخصي لحساب وإعادة إرسال بيانات الدخول' })
+  @ApiOperation({
+    summary: 'تصحيح البريد الشخصي لحساب وإعادة إرسال بيانات الدخول',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   @Roles(Role.ADMIN)
   @Patch('accounts/:id/personal-email')
-  async updateAccountEmail(@Param('id') id: string, @Body() dto: UpdateAccountEmailDto, @Req() req: any) {
-    return this.institutionAccountsService.updatePersonalEmailAndResend(id, dto.email, dto.password, req.user);
+  async updateAccountEmail(
+    @Param('id') id: string,
+    @Body() dto: UpdateAccountEmailDto,
+    @Req() req: any,
+  ) {
+    return this.institutionAccountsService.updatePersonalEmailAndResend(
+      id,
+      dto.email,
+      dto.password,
+      req.user,
+    );
   }
 
   @ApiOperation({ summary: 'عرض حالات إرسال بيانات الدخول التابعة للمؤسسة' })
@@ -126,7 +235,9 @@ export class InstitutionAdminController {
   @Roles(Role.ADMIN)
   @Get('account-email-deliveries')
   async getCredentialDeliveryStatuses(@Req() req: any) {
-    return this.institutionAccountsService.getCredentialDeliveryStatuses(req.user);
+    return this.institutionAccountsService.getCredentialDeliveryStatuses(
+      req.user,
+    );
   }
 
   @ApiOperation({ summary: 'استيراد طلاب أو أعضاء هيئة تدريس من CSV' })
@@ -134,20 +245,36 @@ export class InstitutionAdminController {
   @UseGuards(JwtAuthGuard, TenantScopeGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Post('accounts/import/:kind')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 1_048_576, files: 1 } }))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 1_048_576, files: 1 } }),
+  )
   async importAccountsCsv(
     @Param('kind') kind: string,
     @UploadedFile() file: Express.Multer.File,
     @Query('confirmDuplicateNames') confirmDuplicateNames: string,
     @Req() req: any,
   ) {
-    if (!['students', 'faculty'].includes(kind)) throw new BadRequestException('نوع الاستيراد يجب أن يكون students أو faculty');
+    if (!['students', 'faculty'].includes(kind))
+      throw new BadRequestException(
+        'نوع الاستيراد يجب أن يكون students أو faculty',
+      );
     if (!file) throw new BadRequestException('ملف CSV مطلوب');
-    if (file.mimetype !== 'text/csv' && !file.originalname.toLowerCase().endsWith('.csv')) throw new BadRequestException('يجب رفع ملف CSV');
-    return this.institutionAccountsService.importAccountsCsv(file.buffer.toString('utf8'), kind as 'students' | 'faculty', confirmDuplicateNames === 'true', req.user);
+    if (
+      file.mimetype !== 'text/csv' &&
+      !file.originalname.toLowerCase().endsWith('.csv')
+    )
+      throw new BadRequestException('يجب رفع ملف CSV');
+    return this.institutionAccountsService.importAccountsCsv(
+      file.buffer.toString('utf8'),
+      kind as 'students' | 'faculty',
+      confirmDuplicateNames === 'true',
+      req.user,
+    );
   }
 
-  @ApiOperation({ summary: 'عرض جميع أعضاء هيئة التدريس المعتمدين والمكلفين في المؤسسة' })
+  @ApiOperation({
+    summary: 'عرض جميع أعضاء هيئة التدريس المعتمدين والمكلفين في المؤسسة',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
@@ -165,22 +292,39 @@ export class InstitutionAdminController {
     return this.adminService.getFacultyDetails(id, req.user);
   }
 
-  @ApiOperation({ summary: 'عرض طلبات انضمام وتكليف أعضاء هيئة التدريس التابعة لمؤسستك' })
+  @ApiOperation({
+    summary: 'عرض طلبات انضمام وتكليف أعضاء هيئة التدريس التابعة لمؤسستك',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
-  @ApiQuery({ name: 'status', required: false, enum: JoinRequestStatus, description: 'تصفية الطلبات بحالتها (PENDING, APPROVED, REJECTED)' })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: JoinRequestStatus,
+    description: 'تصفية الطلبات بحالتها (PENDING, APPROVED, REJECTED)',
+  })
   @Get('faculty-requests')
-  async getFacultyRequests(@Req() req: any, @Query('status') status?: JoinRequestStatus) {
+  async getFacultyRequests(
+    @Req() req: any,
+    @Query('status') status?: JoinRequestStatus,
+  ) {
     return this.adminService.getFacultyRequests(req.user, status);
   }
 
-  @ApiOperation({ summary: 'الموافقة على طلب انضمام وتكليف عضو هيئة التدريس وتفعيل حسابه (Prisma Transaction)' })
+  @ApiOperation({
+    summary:
+      'الموافقة على طلب انضمام وتكليف عضو هيئة التدريس وتفعيل حسابه (Prisma Transaction)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Post('faculty/:id/approve')
-  async approveFaculty(@Param('id') id: string, @Body() dto: ApproveFacultyDto, @Req() req: any) {
+  async approveFaculty(
+    @Param('id') id: string,
+    @Body() dto: ApproveFacultyDto,
+    @Req() req: any,
+  ) {
     return this.adminService.approveFaculty(id, dto, req.user);
   }
 
@@ -189,27 +333,58 @@ export class InstitutionAdminController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Post('faculty/:id/reject')
-  async rejectFaculty(@Param('id') id: string, @Body() dto: RejectFacultyDto, @Req() req: any) {
+  async rejectFaculty(
+    @Param('id') id: string,
+    @Body() dto: RejectFacultyDto,
+    @Req() req: any,
+  ) {
     return this.adminService.rejectFaculty(id, dto, req.user);
   }
 
-  @ApiOperation({ summary: 'تعديل تكليفات عضو هيئة التدريس الأكاديمية (الأقسام، السنوات، المواد) (Prisma Transaction)' })
+  @ApiOperation({
+    summary:
+      'تعديل تكليفات عضو هيئة التدريس الأكاديمية (الأقسام، السنوات، المواد) (Prisma Transaction)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Put('faculty/:id/assignments')
-  async updateFacultyAssignments(@Param('id') id: string, @Body() dto: UpdateFacultyAssignmentsDto, @Req() req: any) {
+  async updateFacultyAssignments(
+    @Param('id') id: string,
+    @Body() dto: UpdateFacultyAssignmentsDto,
+    @Req() req: any,
+  ) {
     return this.adminService.updateFacultyAssignments(id, dto, req.user);
   }
 
-  @ApiOperation({ summary: 'عرض قائمة طلاب المؤسسة مع البحث والتصفية حسب القسم والسنة الدراسية والحالة' })
+  @ApiOperation({
+    summary:
+      'عرض قائمة طلاب المؤسسة مع البحث والتصفية حسب القسم والسنة الدراسية والحالة',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
-  @ApiQuery({ name: 'search', required: false, description: 'البحث باسم الطالب أو البريد' })
-  @ApiQuery({ name: 'departmentId', required: false, description: 'تصفية حسب القسم' })
-  @ApiQuery({ name: 'academicLevelId', required: false, description: 'تصفية حسب السنة الدراسية' })
-  @ApiQuery({ name: 'status', required: false, enum: UserStatus, description: 'تصفية حسب الحالة' })
+  @ApiQuery({
+    name: 'search',
+    required: false,
+    description: 'البحث باسم الطالب أو البريد',
+  })
+  @ApiQuery({
+    name: 'departmentId',
+    required: false,
+    description: 'تصفية حسب القسم',
+  })
+  @ApiQuery({
+    name: 'academicLevelId',
+    required: false,
+    description: 'تصفية حسب السنة الدراسية',
+  })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: UserStatus,
+    description: 'تصفية حسب الحالة',
+  })
   @Get('students')
   async getStudents(
     @Req() req: any,
@@ -218,15 +393,26 @@ export class InstitutionAdminController {
     @Query('academicLevelId') academicLevelId?: string,
     @Query('status') status?: UserStatus,
   ) {
-    return this.adminService.getStudents(req.user, { search, departmentId, academicLevelId, status });
+    return this.adminService.getStudents(req.user, {
+      search,
+      departmentId,
+      academicLevelId,
+      status,
+    });
   }
 
-  @ApiOperation({ summary: 'نقل الطالب وتعديل تسكينه في قسم أو سنة دراسية أخرى داخل المؤسسة' })
+  @ApiOperation({
+    summary: 'نقل الطالب وتعديل تسكينه في قسم أو سنة دراسية أخرى داخل المؤسسة',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Put('students/:id/transfer')
-  async transferStudent(@Param('id') id: string, @Body() dto: TransferStudentDto, @Req() req: any) {
+  async transferStudent(
+    @Param('id') id: string,
+    @Body() dto: TransferStudentDto,
+    @Req() req: any,
+  ) {
     return this.adminService.transferStudent(id, dto, req.user);
   }
 
@@ -235,7 +421,11 @@ export class InstitutionAdminController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Post('students/:id/enroll')
-  async enrollStudentInCourses(@Param('id') id: string, @Body() dto: EnrollStudentCoursesDto, @Req() req: any) {
+  async enrollStudentInCourses(
+    @Param('id') id: string,
+    @Body() dto: EnrollStudentCoursesDto,
+    @Req() req: any,
+  ) {
     return this.adminService.enrollStudentInCourses(id, dto, req.user);
   }
 
@@ -248,28 +438,48 @@ export class InstitutionAdminController {
     return this.adminService.getStudentEnrollments(id, req.user);
   }
 
-  @ApiOperation({ summary: 'تحديث الحالة الإدارية لبروفايل الطالب (تفعيل / تعطيل)' })
+  @ApiOperation({
+    summary: 'تحديث الحالة الإدارية لبروفايل الطالب (تفعيل / تعطيل)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Put('students/:id/status')
-  async updateStudentStatus(@Param('id') id: string, @Body() dto: UpdateStudentStatusDto, @Req() req: any) {
+  async updateStudentStatus(
+    @Param('id') id: string,
+    @Body() dto: UpdateStudentStatusDto,
+    @Req() req: any,
+  ) {
     return this.adminService.updateStudentStatus(id, dto, req.user);
   }
 
-  @ApiOperation({ summary: 'عرض جميع المواد الدراسية التابعة للمؤسسة التعليمية مع التصفية حسب القسم والسنة الدراسية' })
+  @ApiOperation({
+    summary:
+      'عرض جميع المواد الدراسية التابعة للمؤسسة التعليمية مع التصفية حسب القسم والسنة الدراسية',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
-  @ApiQuery({ name: 'departmentId', required: false, description: 'تصفية حسب القسم' })
-  @ApiQuery({ name: 'academicLevelId', required: false, description: 'تصفية حسب السنة الدراسية' })
+  @ApiQuery({
+    name: 'departmentId',
+    required: false,
+    description: 'تصفية حسب القسم',
+  })
+  @ApiQuery({
+    name: 'academicLevelId',
+    required: false,
+    description: 'تصفية حسب السنة الدراسية',
+  })
   @Get('courses')
   async getCourses(
     @Req() req: any,
     @Query('departmentId') departmentId?: string,
     @Query('academicLevelId') academicLevelId?: string,
   ) {
-    return this.adminService.getCourses(req.user, { departmentId, academicLevelId });
+    return this.adminService.getCourses(req.user, {
+      departmentId,
+      academicLevelId,
+    });
   }
 
   @ApiOperation({ summary: 'إنشاء مادة دراسية جديدة تابعة للمؤسسة' })
@@ -281,7 +491,9 @@ export class InstitutionAdminController {
     return this.adminService.createCourse(dto, req.user);
   }
 
-  @ApiOperation({ summary: 'استرجاع تفاصيل مادة دراسية محددة والإحصائيات التابعة لها' })
+  @ApiOperation({
+    summary: 'استرجاع تفاصيل مادة دراسية محددة والإحصائيات التابعة لها',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
@@ -295,11 +507,18 @@ export class InstitutionAdminController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Patch('courses/:id')
-  async updateCourse(@Param('id') id: string, @Body() dto: UpdateCourseDto, @Req() req: any) {
+  async updateCourse(
+    @Param('id') id: string,
+    @Body() dto: UpdateCourseDto,
+    @Req() req: any,
+  ) {
     return this.adminService.updateCourse(id, dto, req.user);
   }
 
-  @ApiOperation({ summary: 'حذف مادة دراسية تابعة للمؤسسة (مع التحقق من سلامة السجلات المرتبطة)' })
+  @ApiOperation({
+    summary:
+      'حذف مادة دراسية تابعة للمؤسسة (مع التحقق من سلامة السجلات المرتبطة)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)

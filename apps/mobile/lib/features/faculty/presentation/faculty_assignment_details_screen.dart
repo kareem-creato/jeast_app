@@ -53,6 +53,7 @@ class _FacultyAssignmentDetailsScreenState extends ConsumerState<FacultyAssignme
       }
     } catch (e) {
       final errStr = e.toString();
+      final safeErr = sanitizeApiError(e);
       if (errStr.contains('403') || errStr.contains('غير مصرح') || errStr.contains('Forbidden')) {
         setState(() {
           _isForbidden = true;
@@ -60,7 +61,7 @@ class _FacultyAssignmentDetailsScreenState extends ConsumerState<FacultyAssignme
         });
       } else {
         setState(() {
-          _errorMessage = 'تعذر تحميل بيانات التكليف: $errStr';
+          _errorMessage = 'تعذر تحميل بيانات التكليف: $safeErr';
         });
       }
     } finally {

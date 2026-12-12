@@ -21,32 +21,51 @@ class _LearningIdentityScreenState extends ConsumerState<LearningIdentityScreen>
   @override
   void initState() {
     super.initState();
-    _fetchAnalysisAndHistory();
+    // Loading the timeline is a cheap database read. An AI analysis is a paid
+    // gateway call, so it only runs when the student explicitly asks for it.
+    _loadHistory();
   }
 
-  Future<void> _fetchAnalysisAndHistory() async {
+  Future<void> _loadHistory() async {
+    try {
+      final history = await ref.read(apiClientProvider).get(
+            '/learning-identity/history',
+          );
+      if (mounted && history is List) {
+        setState(() => _historySnapshots = history);
+      }
+    } catch (_) {
+      // A failed history read must not erase a successful analysis result.
+    }
+  }
+
+  Future<void> _analyze() async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
     try {
-      final client = ref.read(apiClientProvider);
-
-      // Trigger Fresh Analysis
-      final response = await client.post('/learning-identity/analyze', body: {});
+      final response = await ref
+          .read(apiClientProvider)
+          .post('/learning-identity/analyze', body: {});
       if (mounted && response is Map<String, dynamic>) {
         setState(() => _currentAnalysis = response);
       }
-
-      // Fetch Timeline History
-      final history = await client.get('/learning-identity/history');
-      if (mounted && history is List) {
-        setState(() => _historySnapshots = history);
-      }
-    } catch (e) {
+      await _loadHistory();
+    } catch (error) {
       if (mounted) {
-        setState(() => _errorMessage = e.toString());
+        final isUnavailable =
+            error is ApiException && error.statusCode == 503;
+        setState(() {
+          _errorMessage = isUnavailable
+              ? 'تحليل الهوية التعليمية غير متاح حالياً. البيانات الرسمية محفوظة ويمكن المحاولة لاحقاً.'
+              : sanitizeApiError(
+                  error,
+                  fallback:
+                      'تعذر الحصول على الهوية التعليمية حالياً. حاول مجدداً لاحقاً.',
+                );
+        });
       }
     } finally {
       if (mounted) {
@@ -66,7 +85,7 @@ class _LearningIdentityScreenState extends ConsumerState<LearningIdentityScreen>
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
-              onRefresh: _fetchAnalysisAndHistory,
+              onRefresh: _loadHistory,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(20.0),
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -89,29 +108,54 @@ class _LearningIdentityScreenState extends ConsumerState<LearningIdentityScreen>
 
                     if (_currentAnalysis != null) ...[
                       _buildMetricsSummaryCard(),
-                      const SizedBox(height: 20),
-                      _buildSectionCard(
-                        title: 'نقاط القوة والأداء البارز (Strengths)',
-                        icon: Icons.star,
-                        iconColor: Colors.amber,
-                        items: (_currentAnalysis!['strengths'] as List?)?.cast<String>() ?? [],
-                      ),
-                      const SizedBox(height: 16),
-                      _buildSectionCard(
-                        title: 'نقاط الضعف والتنبيهات الأكاديمية (Weaknesses)',
-                        icon: Icons.warning_amber_rounded,
-                        iconColor: Colors.orange.shade800,
-                        items: (_currentAnalysis!['weaknesses'] as List?)?.cast<String>() ?? [],
-                      ),
-                      const SizedBox(height: 16),
-                      _buildSectionCard(
-                        title: 'الأنماط والمسارات التعليمية المتكررة (Recurring Patterns)',
-                        icon: Icons.psychology_outlined,
-                        iconColor: AppColors.electricViolet,
-                        items: (_currentAnalysis!['recurringPatterns'] as List?)?.cast<String>() ?? [],
-                      ),
-                      const SizedBox(height: 16),
-                      _buildRecommendationCard(_currentAnalysis!['recommendation'] ?? ''),
+                      if (_currentAnalysis!['isAvailable'] == false) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.amber.shade300),
+                          ),
+                          child: const Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.info_outline, color: Colors.orange, size: 20),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'التحليل النصي الذكي غير متاح حالياً. الأرقام أدناه صادرة مباشرة من قاعدة البيانات الرسمية ويمكن إعادة المحاولة لاحقاً.',
+                                  style: TextStyle(fontSize: 12, height: 1.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 20),
+                        _buildSectionCard(
+                          title: 'نقاط القوة والأداء البارز (Strengths)',
+                          icon: Icons.star,
+                          iconColor: Colors.amber,
+                          items: (_currentAnalysis!['strengths'] as List?)?.cast<String>() ?? [],
+                        ),
+                        const SizedBox(height: 16),
+                        _buildSectionCard(
+                          title: 'نقاط الضعف والتنبيهات الأكاديمية (Weaknesses)',
+                          icon: Icons.warning_amber_rounded,
+                          iconColor: Colors.orange.shade800,
+                          items: (_currentAnalysis!['weaknesses'] as List?)?.cast<String>() ?? [],
+                        ),
+                        const SizedBox(height: 16),
+                        _buildSectionCard(
+                          title: 'الأنماط والمسارات التعليمية المتكررة (Recurring Patterns)',
+                          icon: Icons.psychology_outlined,
+                          iconColor: AppColors.electricViolet,
+                          items: (_currentAnalysis!['recurringPatterns'] as List?)?.cast<String>() ?? [],
+                        ),
+                        const SizedBox(height: 16),
+                        _buildRecommendationCard(_currentAnalysis!['recommendation'] ?? ''),
+                      ],
                       const SizedBox(height: 28),
                     ],
 
@@ -150,10 +194,10 @@ class _LearningIdentityScreenState extends ConsumerState<LearningIdentityScreen>
           ),
           const SizedBox(height: 12),
           JeasrButton(
-            label: 'إعادة تحليل الهوية التعليمية الآن',
-            icon: Icons.refresh,
+            label: 'تحليل الهوية التعليمية الآن',
+            icon: Icons.auto_awesome,
             isLoading: _isLoading,
-            onPressed: _fetchAnalysisAndHistory,
+            onPressed: _analyze,
           ),
         ],
       ),

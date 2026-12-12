@@ -70,7 +70,7 @@ class _FacultyAssignmentsScreenState
       }
     } catch (e) {
       setState(() {
-        _errorMessage = 'تعذر تحميل التكليفات والواجبات: ${e.toString()}';
+        _errorMessage = 'تعذر تحميل التكليفات والواجبات: ${sanitizeApiError(e)}';
       });
     } finally {
       if (mounted) {
@@ -402,7 +402,7 @@ class _FacultyAssignmentsScreenState
                     if (ctx.mounted) {
                       ScaffoldMessenger.of(ctx).showSnackBar(
                         SnackBar(
-                          content: Text('فشل إنشاء التكليف: ${e.toString()}'),
+                          content: Text('فشل إنشاء التكليف: ${sanitizeApiError(e)}'),
                           backgroundColor: AppColors.errorRed,
                         ),
                       );

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../packages/design_system/app_colors.dart';
+import '../../features/auth/domain/user_role.dart';
 import '../../features/auth/providers/auth_provider.dart';
 
 class FacultySplashScreen extends ConsumerStatefulWidget {
@@ -23,11 +24,22 @@ class _FacultySplashScreenState extends ConsumerState<FacultySplashScreen> {
     if (!mounted) return;
 
     final authState = ref.read(authProvider);
-    if (authState.isAuthenticated) {
-      context.go('/faculty-home');
+    final String target;
+    if (!authState.isInitialized) {
+      target = '/faculty-login';
+    } else if (authState.otpPending) {
+      target = '/login-otp';
+    } else if (authState.isAuthenticated &&
+        authState.role != UserRole.faculty) {
+      target = '/faculty-login';
+    } else if (authState.isAuthenticated && authState.mustChangePassword) {
+      target = '/change-password';
+    } else if (authState.isAuthenticated) {
+      target = '/faculty-home';
     } else {
-      context.go('/faculty-login');
+      target = '/faculty-login';
     }
+    context.go(target);
   }
 
   @override

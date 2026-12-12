@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../packages/design_system/app_colors.dart';
 import '../../packages/design_system/jeasr_ui_components.dart';
 import '../../features/auth/providers/auth_provider.dart';
+import '../../features/auth/presentation/registration_otp_dialog.dart';
 
 class InstitutionRegistrationScreen extends ConsumerStatefulWidget {
   const InstitutionRegistrationScreen({super.key});
@@ -55,12 +56,35 @@ class _InstitutionRegistrationScreenState extends ConsumerState<InstitutionRegis
           adminPassword: adminPassword,
         );
 
-    if (success && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم إنشاء المؤسسة وحساب المسؤول بنجاح')),
+    if (!success || !mounted) return;
+
+    final authState = ref.read(authProvider);
+    if (authState.registrationOtpPending) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => RegistrationOtpDialog(
+          kind: authState.registrationOtpKind,
+          onVerified: () {
+            if (mounted) context.go('/institution-home');
+          },
+        ),
       );
-      context.go('/institution-home');
+      return;
     }
+
+    if (!authState.isAuthenticated) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('لم يكتمل تفعيل الحساب. تحقق من بريد المسؤول.'),
+        ),
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تم تفعيل المؤسسة وحساب المسؤول بنجاح')),
+    );
+    context.go('/institution-home');
   }
 
   @override

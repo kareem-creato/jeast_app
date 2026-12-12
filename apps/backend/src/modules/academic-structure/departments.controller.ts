@@ -1,4 +1,14 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards, Req } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Param,
+  Body,
+  UseGuards,
+  Req,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { DepartmentsService } from './departments.service';
 import { CreateDepartmentDto, UpdateDepartmentDto } from './dto/department.dto';
@@ -30,7 +40,9 @@ export class DepartmentsController {
     return this.departmentsService.getDepartmentById(id, req.user);
   }
 
-  @ApiOperation({ summary: 'إنشاء قسم دراسي جديد للمؤسسة (Institution Admin Only)' })
+  @ApiOperation({
+    summary: 'إنشاء قسم دراسي جديد للمؤسسة (Institution Admin Only)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
@@ -39,16 +51,24 @@ export class DepartmentsController {
     return this.departmentsService.createDepartment(dto, req.user);
   }
 
-  @ApiOperation({ summary: 'تعديل اسم أو كود القسم الدراسي (Institution Admin Only)' })
+  @ApiOperation({
+    summary: 'تعديل اسم أو كود القسم الدراسي (Institution Admin Only)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
   @Put(':id')
-  async updateDepartment(@Param('id') id: string, @Body() dto: UpdateDepartmentDto, @Req() req: any) {
+  async updateDepartment(
+    @Param('id') id: string,
+    @Body() dto: UpdateDepartmentDto,
+    @Req() req: any,
+  ) {
     return this.departmentsService.updateDepartment(id, dto, req.user);
   }
 
-  @ApiOperation({ summary: 'حذف قسم دراسي من المؤسسة (Institution Admin Only)' })
+  @ApiOperation({
+    summary: 'حذف قسم دراسي من المؤسسة (Institution Admin Only)',
+  })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)

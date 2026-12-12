@@ -48,7 +48,7 @@ class _FacultyMyCoursesScreenState extends ConsumerState<FacultyMyCoursesScreen>
       }
     } catch (e) {
       setState(() {
-        _errorMessage = 'تعذر تحميل قائمة المواد الدراسية: ${e.toString()}';
+        _errorMessage = 'تعذر تحميل قائمة المواد الدراسية: ${sanitizeApiError(e)}';
       });
     } finally {
       if (mounted) {

@@ -10,8 +10,15 @@ import { AuthService } from './auth.service';
 import { EmailService } from './email.service';
 import { PrismaService } from '../../core/database/prisma.service';
 import { JwtStrategy } from './jwt.strategy';
-import { JwtAuthGuard } from './jwt-auth.guard';
+import {
+  ALLOW_PASSWORD_CHANGE_KEY,
+  IS_PUBLIC_KEY,
+  JwtAuthGuard,
+  Public,
+} from './jwt-auth.guard';
+import { Reflector } from '@nestjs/core';
 import { getBcryptRounds } from '../../core/security/bcrypt-rounds';
+import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 
 describe('Authentication stage 3B', () => {
   const institution = { id: 'inst-a', slug: 'inst-a', name: 'Institution A' };
@@ -61,7 +68,10 @@ describe('Authentication stage 3B', () => {
     prisma.loginEvent.count.mockResolvedValue(0);
     prisma.loginEvent.create.mockResolvedValue({ id: 'event-a' });
     prisma.loginEvent.update.mockResolvedValue({});
-    baseAccount.passwordHash = await bcrypt.hash('CorrectStrong123!', getBcryptRounds());
+    baseAccount.passwordHash = await bcrypt.hash(
+      'CorrectStrong123!',
+      getBcryptRounds(),
+    );
     auth = new AuthService(
       prisma as PrismaService,
       jwt as unknown as JwtService,
@@ -326,22 +336,16 @@ describe('Authentication stage 3B', () => {
     );
   });
 
-  it('rejects Google tokens whose email_verified claim is false', async () => {
+  it('rejects Google tokens when GOOGLE_CLIENT_ID is missing (no tokeninfo fallback)', async () => {
     const priorClientId = process.env.GOOGLE_CLIENT_ID;
     const priorFetch = global.fetch;
     delete process.env.GOOGLE_CLIENT_ID;
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        sub: 'google-1',
-        email: baseAccount.email,
-        email_verified: 'false',
-      }),
-    }) as any;
+    global.fetch = jest.fn();
     try {
       await expect(
         (auth as any).verifyGoogleIdToken('untrusted-token'),
       ).rejects.toThrow(UnauthorizedException);
+      expect(global.fetch).not.toHaveBeenCalled();
     } finally {
       if (priorClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
       else process.env.GOOGLE_CLIENT_ID = priorClientId;
@@ -436,6 +440,12 @@ describe('Authentication stage 3B', () => {
       tokenVersion: 3,
       mustChangePassword: true,
       status: UserStatus.ACTIVE,
+      role: Role.STUDENT,
+      institutionId: institution.id,
+      emailVerified: true,
+      emailOtpHash: null,
+      emailOtpExpires: null,
+      institution: { slug: institution.slug },
     });
     try {
       const strategy = new JwtStrategy({ user: { findUnique } } as any);
@@ -449,7 +459,17 @@ describe('Authentication stage 3B', () => {
       });
       expect(findUnique).toHaveBeenCalledWith({
         where: { id: 'user-a' },
-        select: { tokenVersion: true, mustChangePassword: true, status: true },
+        select: {
+          tokenVersion: true,
+          mustChangePassword: true,
+          status: true,
+          role: true,
+          institutionId: true,
+          emailVerified: true,
+          emailOtpHash: true,
+          emailOtpExpires: true,
+          institution: { select: { slug: true } },
+        },
       });
       expect(user.mustChangePassword).toBe(true);
     } finally {
@@ -463,7 +483,8 @@ describe('Authentication stage 3B', () => {
     const otherHandler = () => undefined;
     const reflector: any = {
       getAllAndOverride: jest.fn(
-        (_key: string, [handler]: Function[]) => handler === changeHandler,
+        (key: string, [handler]: Function[]) =>
+          key === ALLOW_PASSWORD_CHANGE_KEY && handler === changeHandler,
       ),
     };
     const guard = new JwtAuthGuard(reflector);
@@ -476,18 +497,98 @@ describe('Authentication stage 3B', () => {
         getHandler: () => handler,
         getClass: () => class {},
         switchToHttp: () => ({
-          getRequest: () => ({ user: { mustChangePassword: true } }),
+          getRequest: () => ({
+            user: {
+              userId: 'user-a',
+              institutionId: institution.id,
+              mustChangePassword: true,
+            },
+          }),
         }),
       }) as any;
     try {
-      await expect(guard.canActivate(makeContext(changeHandler))).resolves.toBe(
-        true,
+      await TenantContextService.runWithTenant(
+        { institutionId: institution.id, userId: 'user-a' },
+        async () => {
+          await expect(
+            guard.canActivate(makeContext(changeHandler)),
+          ).resolves.toBe(true);
+          await expect(
+            guard.canActivate(makeContext(otherHandler)),
+          ).rejects.toThrow(ForbiddenException);
+        },
       );
-      await expect(
-        guard.canActivate(makeContext(otherHandler)),
-      ).rejects.toThrow(ForbiddenException);
     } finally {
       activateSpy.mockRestore();
     }
+  });
+
+  it('rejects a valid token whose role or institution no longer matches the database', async () => {
+    const previousSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET =
+      'test-jwt-secret-that-is-long-enough-for-unit-tests';
+    try {
+      const findUnique = jest.fn().mockResolvedValue({
+        tokenVersion: 0,
+        mustChangePassword: false,
+        status: UserStatus.ACTIVE,
+        role: Role.STUDENT,
+        institutionId: 'other-institution',
+        institution: { slug: 'other' },
+      });
+      const strategy = new JwtStrategy({ user: { findUnique } } as any);
+      await expect(
+        strategy.validate({
+          sub: 'user-a',
+          email: baseAccount.email,
+          role: Role.STUDENT,
+          institutionId: institution.id,
+          institutionSlug: institution.slug,
+          tokenVersion: 0,
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+
+      findUnique.mockResolvedValue({
+        tokenVersion: 0,
+        mustChangePassword: false,
+        status: UserStatus.ACTIVE,
+        role: Role.ADMIN,
+        institutionId: institution.id,
+        institution: { slug: institution.slug },
+      });
+      await expect(
+        strategy.validate({
+          sub: 'user-a',
+          email: baseAccount.email,
+          role: Role.STUDENT,
+          institutionId: institution.id,
+          institutionSlug: institution.slug,
+          tokenVersion: 0,
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+    } finally {
+      if (previousSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = previousSecret;
+    }
+  });
+
+  it('marks @Public routes so the global guard can bypass authentication', () => {
+    class TestController {
+      @Public()
+      publicRoute() {
+        return true;
+      }
+
+      protectedRoute() {
+        return true;
+      }
+    }
+    const reflector = new Reflector();
+    expect(
+      reflector.get(IS_PUBLIC_KEY, TestController.prototype.publicRoute),
+    ).toBe(true);
+    expect(
+      reflector.get(IS_PUBLIC_KEY, TestController.prototype.protectedRoute),
+    ).toBeUndefined();
   });
 });

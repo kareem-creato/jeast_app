@@ -25,11 +25,13 @@ class TenancyState {
 }
 
 class TenancyNotifier extends StateNotifier<TenancyState> {
+  // No demo tenant: identity is populated from the authenticated session.
+  // An empty state means "not resolved yet", never a real institution.
   TenancyNotifier()
       : super(const TenancyState(
-          institutionSlug: 'jeasr-demo',
-          institutionId: 'inst_default_1001',
-          institutionName: 'جامعة جسور النموذجية',
+          institutionSlug: '',
+          institutionId: '',
+          institutionName: '',
         ));
 
   void updateInstitution({

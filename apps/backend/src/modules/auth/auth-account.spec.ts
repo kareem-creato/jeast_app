@@ -1,11 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, GoneException } from '@nestjs/common';
 import { Role, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import { EmailService } from './email.service';
 import { PrismaService } from '../../core/database/prisma.service';
+import { OtpRateLimits } from './otp-rate-limits';
+import { OtpSendLifecycleService } from './otp-send-lifecycle';
 
 describe('AuthService account identities', () => {
   const previousHashSecret = process.env.LOGIN_EVENT_HASH_SECRET;
@@ -40,15 +42,21 @@ describe('AuthService account identities', () => {
       findFirst: jest.fn(),
       update: jest.fn(),
       create: jest.fn().mockImplementation(({ data }) =>
-        Promise.resolve({ ...institution, ...data, id: 'institution-created' }),
+        Promise.resolve({
+          ...institution,
+          ...data,
+          id: 'institution-created',
+        }),
       ),
     },
     user: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
-      create: jest.fn().mockImplementation(({ data }) =>
-        Promise.resolve({ ...user, ...data, id: 'admin-created' }),
-      ),
+      create: jest
+        .fn()
+        .mockImplementation(({ data }) =>
+          Promise.resolve({ ...user, ...data, id: 'admin-created' }),
+        ),
       update: jest.fn(),
       updateMany: jest.fn(),
     },
@@ -66,11 +74,38 @@ describe('AuthService account identities', () => {
       update: jest.fn().mockResolvedValue({}),
     },
   };
-  const emailService = { sendOtpEmail: jest.fn().mockResolvedValue(true) };
+  const emailService = {
+    sendOtpEmail: jest.fn().mockResolvedValue('ACCEPTED'),
+  };
+  const otpLimits = {
+    assertVerificationAllowed: jest.fn().mockResolvedValue(undefined),
+    clearVerification: jest.fn().mockResolvedValue(undefined),
+    reserveSend: jest.fn().mockResolvedValue(undefined),
+  };
+  const lifecycle = {
+    begin: jest.fn(async (input: any) => {
+      await prisma.$transaction(async (tx: any) => {
+        await input.persist?.(tx);
+      });
+      return {
+        attemptId: 'attempt-1',
+        ownerId: 'owner-1',
+        generation: 2,
+        state: 'SENDING',
+        purpose: input.purpose,
+        subject: input.subject,
+        recipient: input.recipient,
+        aggregateKey: `otp-send:${input.subject}`,
+        messageId: 'message-1@otp.jeasr.local',
+      };
+    }),
+    finalize: jest.fn().mockResolvedValue(undefined),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    process.env.LOGIN_EVENT_HASH_SECRET = 'test-only-hash-key';
+    process.env.LOGIN_EVENT_HASH_SECRET =
+      'test-only-hash-secret-long-enough-for-hmac';
     prisma.institution.findUnique.mockResolvedValue(institution);
     prisma.user.findFirst.mockResolvedValue(null);
     prisma.accountCode.findFirst.mockResolvedValue({
@@ -80,6 +115,7 @@ describe('AuthService account identities', () => {
     prisma.loginEvent.count.mockResolvedValue(0);
     prisma.loginEvent.create.mockResolvedValue({ id: 'event-1' });
     prisma.institution.findFirst.mockResolvedValue(null);
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
     user.passwordHash = await bcrypt.hash('correct-password', 4);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -90,6 +126,8 @@ describe('AuthService account identities', () => {
           useValue: { sign: jest.fn().mockReturnValue('test-token') },
         },
         { provide: EmailService, useValue: emailService },
+        { provide: OtpRateLimits, useValue: otpLimits },
+        { provide: OtpSendLifecycleService, useValue: lifecycle },
       ],
     }).compile();
     auth = module.get(AuthService);
@@ -104,7 +142,7 @@ describe('AuthService account identities', () => {
   it('allows code login case-insensitively and records a password-free login event', async () => {
     const result = await auth.login({
       institutionSlug: institution.slug,
-      accountCode: user.accountCode!.toLowerCase(),
+      accountCode: user.accountCode.toLowerCase(),
       password: 'correct-password',
     });
 
@@ -155,7 +193,7 @@ describe('AuthService account identities', () => {
     await expect(
       auth.loginInstitutionAdmin({
         institutionSlug: institution.slug,
-        email: user.accountCode!,
+        email: user.accountCode,
         password: 'correct-password',
       } as any),
     ).rejects.toThrow('بيانات الدخول غير صحيحة');
@@ -190,6 +228,8 @@ describe('AuthService account identities', () => {
   });
 
   it('normalizes an institution administrator email to lowercase on account creation', async () => {
+    const previousFlag = process.env.SELF_REGISTRATION_ENABLED;
+    process.env.SELF_REGISTRATION_ENABLED = 'true';
     prisma.institution.findUnique.mockResolvedValue(null);
     prisma.user.findFirst.mockResolvedValue(null);
 
@@ -200,7 +240,7 @@ describe('AuthService account identities', () => {
       adminName: 'Admin User',
       adminEmail: '  Admin.Mixed@Example.COM  ',
       adminPassword: 'StrongPassword123!',
-    } as any);
+    });
 
     expect(prisma.user.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -208,9 +248,11 @@ describe('AuthService account identities', () => {
         role: Role.ADMIN,
       }),
     });
+    if (previousFlag === undefined) delete process.env.SELF_REGISTRATION_ENABLED;
+    else process.env.SELF_REGISTRATION_ENABLED = previousFlag;
   });
 
-  it('does not allow the legacy registration route to create elevated roles', async () => {
+  it('retires the legacy registration route without creating accounts or tokens', async () => {
     const previousFlag = process.env.SELF_REGISTRATION_ENABLED;
     process.env.SELF_REGISTRATION_ENABLED = 'true';
     try {
@@ -222,7 +264,7 @@ describe('AuthService account identities', () => {
           password: 'correct-password',
           role: Role.ADMIN,
         }),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(GoneException);
       await expect(
         auth.register({
           institutionSlug: institution.slug,
@@ -231,7 +273,9 @@ describe('AuthService account identities', () => {
           password: 'correct-password',
           role: Role.FACULTY,
         }),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(GoneException);
+      expect(prisma.institution.findUnique).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
     } finally {
       if (previousFlag === undefined)
         delete process.env.SELF_REGISTRATION_ENABLED;
@@ -239,12 +283,8 @@ describe('AuthService account identities', () => {
     }
   });
 
-  it('generates distinct role-prefixed codes for student and faculty accounts', () => {
-    const studentCode = (auth as any).createAccountCode(Role.STUDENT);
-    const facultyCode = (auth as any).createAccountCode(Role.FACULTY);
-    expect(studentCode).toMatch(/^STU-[A-F0-9]{10}$/);
-    expect(facultyCode).toMatch(/^FAC-[A-F0-9]{10}$/);
-    expect((auth as any).createAccountCode(Role.ADMIN)).toBeNull();
+  it('no longer exposes the role-prefixed legacy account-code allocator', () => {
+    expect((auth as any).createAccountCode).toBeUndefined();
   });
 
   it('sends a separate verification code before linking a campus email', async () => {
@@ -255,9 +295,9 @@ describe('AuthService account identities', () => {
     });
 
     expect(result.success).toBe(true);
-    expect(prisma.user.update).toHaveBeenCalledWith(
+    expect(prisma.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: user.id },
+        where: expect.objectContaining({ id: user.id }),
         data: expect.objectContaining({
           institutionalEmailPending: 'student@university.edu',
           institutionalEmailOtpHash: expect.any(String),
@@ -269,6 +309,14 @@ describe('AuthService account identities', () => {
       'student@university.edu',
       expect.any(String),
       user.name,
+      expect.objectContaining({
+        attemptId: expect.any(String),
+        ownerId: expect.any(String),
+        generation: 2,
+        state: 'SENDING',
+        purpose: 'institutional-email',
+        recipient: 'student@university.edu',
+      }),
     );
   });
 });

@@ -48,7 +48,7 @@ class _FacultyHomeDashboardScreenState
     } catch (e) {
       setState(() {
         _errorMessage =
-            'تعذر الاتصال بالخادم وتحميل بيانات البوابة الأكاديمية: ${e.toString()}';
+            'تعذر الاتصال بالخادم وتحميل بيانات البوابة الأكاديمية: ${sanitizeApiError(e)}';
       });
     } finally {
       if (mounted) {
@@ -529,10 +529,19 @@ class _FacultyHomeDashboardScreenState
                 subtitle: 'البحث في المراجع',
                 icon: Icons.menu_book_outlined,
                 color: AppColors.burgundy,
-                onTap: () => context.go('/student-knowledge-search'),
+                onTap: () => context.go('/faculty-knowledge-search'),
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            onPressed: () => context.go('/faculty-application-status'),
+            icon: const Icon(Icons.history),
+            label: const Text('حالة طلبات الانضمام وسجلها'),
+          ),
         ),
       ],
     );

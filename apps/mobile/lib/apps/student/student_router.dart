@@ -69,6 +69,15 @@ final studentRouterStateProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/ai-assistant',
+        builder: (context, state) => AiAssistantScreen(
+          initialDocTitle: state.uri.queryParameters['docTitle'],
+          initialContextText: state.uri.queryParameters['contextText'],
+          initialSourceChunkId: state.uri.queryParameters['sourceChunkId'],
+          initialQuestion: state.uri.queryParameters['question'],
+        ),
+      ),
+      GoRoute(
         path: '/profile',
         builder: (context, state) => const UserProfileScreen(),
       ),
@@ -83,8 +92,6 @@ final studentRouterStateProvider = Provider<GoRouter>((ref) {
       if (!authState.isInitialized) {
         return null;
       }
-
-      if (state.matchedLocation == '/student-register') return '/student-login';
 
       final isRoot = state.matchedLocation == '/';
       final isSplash = state.matchedLocation == '/splash';
@@ -101,10 +108,18 @@ final studentRouterStateProvider = Provider<GoRouter>((ref) {
             : '/change-password';
       }
 
-      if (authState.otpPending) return state.matchedLocation == '/login-otp' ? null : '/login-otp';
+      if (authState.registrationOtpPending) {
+        // Keep the registration dialog alive while the email OTP is pending.
+        return isRegister ? null : '/student-register';
+      }
+
+      if (authState.otpPending) {
+        return state.matchedLocation == '/login-otp' ? null : '/login-otp';
+      }
 
       if (!authState.isAuthenticated) {
-        if (!isSplash && !isLogin && state.matchedLocation != '/login-otp') {
+        if (!isSplash && !isLogin && !isRegister &&
+            state.matchedLocation != '/login-otp') {
           return '/student-login';
         }
         return null;

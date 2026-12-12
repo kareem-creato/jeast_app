@@ -16,7 +16,7 @@ class FacultyLoginScreen extends ConsumerStatefulWidget {
 class _FacultyLoginScreenState extends ConsumerState<FacultyLoginScreen> {
   final _accountCodeController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _institutionSlugController = TextEditingController(text: 'jeasr-demo');
+  final _institutionSlugController = TextEditingController();
 
   @override
   void dispose() {
@@ -168,7 +168,7 @@ class _FacultyLoginScreenState extends ConsumerState<FacultyLoginScreen> {
 
                   JeasrTextField(
                     label: 'معرف المؤسسة التعليمية (Slug)',
-                    hint: 'jeasr-demo',
+                    hint: 'معرف المؤسسة',
                     controller: _institutionSlugController,
                     prefixIcon: Icons.account_balance_outlined,
                   ),
@@ -192,6 +192,26 @@ class _FacultyLoginScreenState extends ConsumerState<FacultyLoginScreen> {
                     label: 'دخول حساب عضو هيئة التدريس',
                     onPressed: _handleLogin,
                     isLoading: authState.isLoading,
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => context.go('/faculty-register'),
+                    child: const Text('إنشاء حساب عضو هيئة التدريس'),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        context.go('/faculty-register?mode=reapply'),
+                    child: const Text('إعادة التقديم بعد رفض الطلب'),
+                  ),
+                  TextButton(
+                    onPressed: () => context.go(
+                      '/faculty-application-status',
+                      extra: {
+                        'institutionSlug': _institutionSlugController.text.trim(),
+                        'accountCode': _accountCodeController.text.trim(),
+                      },
+                    ),
+                    child: const Text('متابعة حالة طلب الانضمام'),
                   ),
                   const SizedBox(height: 16),
                 ],

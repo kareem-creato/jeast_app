@@ -55,7 +55,7 @@ class LectureModel {
       endTime: json['endTime'] ?? '',
       locationName: json['locationName'],
       meetingUrl: json['meetingUrl'],
-      institutionId: json['institutionId'] ?? 'inst_default_1001',
+      institutionId: (json['institutionId'] ?? '').toString(),
     );
   }
 
@@ -81,12 +81,18 @@ class LectureModel {
   }
 }
 
+/// Machine-readable classification of a check-in failure. Server remains
+/// authoritative; this only distinguishes UI states. Never carries tokens.
+enum AttendanceCheckInError { invalidQr, expiredQr, network, server, unknown }
+
 class AttendanceCheckInResult {
   final bool success;
   final String message;
   final String timestamp;
   final bool networkVerified;
   final String wifiSsid;
+  final bool alreadyCheckedIn;
+  final AttendanceCheckInError? error;
 
   AttendanceCheckInResult({
     required this.success,
@@ -94,5 +100,7 @@ class AttendanceCheckInResult {
     required this.timestamp,
     required this.networkVerified,
     required this.wifiSsid,
+    this.alreadyCheckedIn = false,
+    this.error,
   });
 }

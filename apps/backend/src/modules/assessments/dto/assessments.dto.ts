@@ -1,8 +1,19 @@
-import { IsNotEmpty, IsString, IsOptional, IsNumber, Min, IsDateString, IsBoolean } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  IsOptional,
+  IsNumber,
+  Min,
+  IsDateString,
+  IsBoolean,
+  Max,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateAssessmentDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(200)
   title: string;
 
   @IsString()
@@ -11,6 +22,7 @@ export class CreateAssessmentDto {
 
   @IsNumber()
   @Min(1)
+  @Max(10000)
   @IsOptional()
   maxScore?: number;
 
@@ -30,15 +42,18 @@ export class SubmitAssessmentDto {
 
   @IsString()
   @IsOptional()
+  @MaxLength(20000)
   submissionText?: string;
 }
 
 export class GradeSubmissionDto {
   @IsNumber()
+  @Min(0)
   score: number;
 
   @IsString()
   @IsOptional()
+  @MaxLength(5000)
   feedback?: string;
 }
 

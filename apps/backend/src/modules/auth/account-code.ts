@@ -54,7 +54,10 @@ export interface AccountCodeCreateData {
   createdBy?: string | null;
 }
 
-export type AccountCodeTransaction = Pick<Prisma.TransactionClient, '$queryRaw'>;
+export type AccountCodeTransaction = Pick<
+  Prisma.TransactionClient,
+  '$queryRaw'
+>;
 
 export interface AccountCodeRetryOptions {
   maxAttempts?: number;
@@ -63,7 +66,9 @@ export interface AccountCodeRetryOptions {
 
 export class AccountCodeCollisionError extends Error {
   constructor(maxAttempts: number) {
-    super(`Unable to allocate a unique account code after ${maxAttempts} attempts.`);
+    super(
+      `Unable to allocate a unique account code after ${maxAttempts} attempts.`,
+    );
     this.name = 'AccountCodeCollisionError';
   }
 }

@@ -159,7 +159,7 @@ class DashboardScreen extends ConsumerWidget {
                         child: _buildInfoCard(
                           context,
                           title: 'الجدولة المركزية للمؤسسة (Admin)',
-                          value: 'تقويم كامل + منع التعارضات + Drag & Drop',
+                          value: 'تقويم كامل + فحص التعارضات الزمنية والمكانية',
                           icon: Icons.calendar_month_rounded,
                           iconColor: Colors.deepOrange,
                           badgeText: 'منع التعارض تلقائياً',

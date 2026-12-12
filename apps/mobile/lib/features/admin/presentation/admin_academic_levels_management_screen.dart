@@ -51,7 +51,7 @@ class _AdminAcademicLevelsManagementScreenState
       });
     } catch (e) {
       setState(() {
-        _errorMessage = e.toString();
+        _errorMessage = sanitizeApiError(e);
       });
     } finally {
       setState(() {
@@ -147,7 +147,7 @@ class _AdminAcademicLevelsManagementScreenState
                   if (mounted) {
                     ScaffoldMessenger.of(
                       context,
-                    ).showSnackBar(SnackBar(content: Text(e.toString())));
+                    ).showSnackBar(SnackBar(content: Text(sanitizeApiError(e))));
                   }
                 }
               },
@@ -168,7 +168,7 @@ class _AdminAcademicLevelsManagementScreenState
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(e.toString())));
+        ).showSnackBar(SnackBar(content: Text(sanitizeApiError(e))));
       }
     }
   }

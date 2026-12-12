@@ -1,65 +1,73 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/network/api_client.dart';
 import '../domain/student_status_model.dart';
 
-class StudentStatusNotifier extends StateNotifier<AsyncValue<StudentStatusModel>> {
+class StudentStatusNotifier
+    extends StateNotifier<AsyncValue<StudentStatusModel>> {
   final Ref _ref;
 
   StudentStatusNotifier(this._ref) : super(const AsyncValue.loading()) {
     fetchStudentStatus();
   }
 
+  /// The authoritative student endpoint derives identity from the JWT. There
+  /// is deliberately no demo/offline fallback: a failed request is shown as
+  /// an error rather than fabricating academic records.
   Future<void> fetchStudentStatus() async {
     state = const AsyncValue.loading();
     try {
       final client = _ref.read(apiClientProvider);
-      final json = await client.get('/users/student-status');
+      final json = await client.get('/student/status');
 
       if (json is Map<String, dynamic>) {
-        final model = StudentStatusModel.fromJson(json);
-        state = AsyncValue.data(model);
+        state = AsyncValue.data(StudentStatusModel.fromJson(json));
       } else {
-        state = AsyncValue.data(StudentStatusModel.demo());
+        state = AsyncValue.error(
+          'استجابة غير صالحة من خدمة حالة الطالب',
+          StackTrace.current,
+        );
       }
-    } catch (e) {
-      // Fallback to demo model on error for clean UI experience if offline
-      state = AsyncValue.data(StudentStatusModel.demo());
+    } catch (error, stackTrace) {
+      state = AsyncValue.error(sanitizeApiError(error), stackTrace);
     }
   }
 
-  void markAssessmentSubmitted(String assessmentId) {
-    state.whenData((currentData) {
-      final updatedAssessments = currentData.pendingAssessments.map((a) {
-        if (a.id == assessmentId) {
-          return PendingAssessmentModel(
-            id: a.id,
-            courseName: a.courseName,
-            title: a.title,
-            dueDate: a.dueDate,
-            daysRemaining: a.daysRemaining,
-            isSubmitted: true,
+  /// Submits through the protected student endpoint, then reloads the
+  /// authoritative status. Returns null on success or a sanitized error that
+  /// the UI can display; a local-only state change is never treated as success.
+  Future<String?> submitAssessment(
+    String assessmentId, {
+    String? submissionText,
+    String? fileUrl,
+  }) async {
+    final body = <String, dynamic>{};
+    if (submissionText != null && submissionText.trim().isNotEmpty) {
+      body['submissionText'] = submissionText.trim();
+    }
+    if (fileUrl != null && fileUrl.trim().isNotEmpty) {
+      body['fileUrl'] = fileUrl.trim();
+    }
+    if (body.isEmpty) {
+      return 'يرجى كتابة نص التسليم قبل الإرسال.';
+    }
+    try {
+      await _ref.read(apiClientProvider).post(
+            '/assessments/$assessmentId/submit',
+            body: body,
           );
-        }
-        return a;
-      }).where((a) => !a.isSubmitted).toList();
-
-      final updatedModel = StudentStatusModel(
-        studentName: currentData.studentName,
-        studentEmail: currentData.studentEmail,
-        totalAttendancePercentage: currentData.totalAttendancePercentage,
-        totalCoursesCount: currentData.totalCoursesCount,
-        overallGpa: currentData.overallGpa,
-        attendances: currentData.attendances,
-        grades: currentData.grades,
-        pendingAssessments: updatedAssessments,
+      await fetchStudentStatus();
+      return null;
+    } catch (error) {
+      return sanitizeApiError(
+        error,
+        fallback: 'تعذر إرسال التقييم. تحقق من الاتصال وحاول مجدداً.',
       );
-
-      state = AsyncValue.data(updatedModel);
-    });
+    }
   }
 }
 
 final studentStatusProvider =
-    StateNotifierProvider<StudentStatusNotifier, AsyncValue<StudentStatusModel>>((ref) {
-  return StudentStatusNotifier(ref);
-});
+    StateNotifierProvider<StudentStatusNotifier, AsyncValue<StudentStatusModel>>(
+  (ref) => StudentStatusNotifier(ref),
+);
